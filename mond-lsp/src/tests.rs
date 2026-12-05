@@ -1671,3 +1671,37 @@ fn project_loads_path_dependencies_and_refreshes_manifest_changes() {
     assert!(!project.external_modules.contains_key("jupiter"));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn public_api_record_field_access_has_no_lsp_errors() {
+    let root = unique_temp_root();
+    write_project_file(&root, "bahn.toml", "[package]\nname = 'demo'\n");
+    write_project_file(
+        &root,
+        "src/model.mond",
+        "(pub type Request [:body String])\n(pub let request {} (Request :body \"hello\"))",
+    );
+    write_project_file(
+        &root,
+        "src/api.mond",
+        "(use model)\n(pub let serve {handler} (handler (model/request)))",
+    );
+    write_project_file(
+        &root,
+        "src/main.mond",
+        "(use api)\n(let echo {req} (:body req))\n(let main {} (api/serve echo))",
+    );
+    let state = Arc::new(Mutex::new(ServerState::default()));
+    let path = root.join("src/main.mond");
+    let uri = Url::from_file_path(&path).unwrap();
+    let project = Project::load(Some(&root), &state, &uri).unwrap();
+    let doc = project.document_for_path(&path).unwrap();
+    let diagnostics = project.diagnostics_for_document(&doc).unwrap();
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|d| d.severity == Some(DiagnosticSeverity::ERROR)),
+        "{diagnostics:?}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}

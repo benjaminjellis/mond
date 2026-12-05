@@ -8,7 +8,7 @@ use clap::builder::styling::{AnsiColor, Color, Style};
 use eyre::Context;
 use walkdir::WalkDir;
 
-const MINIMUM_OTP_MAJOR: u32 = 28;
+const MINIMUM_OTP_MAJOR: u32 = 29;
 pub(crate) const TARGET_LOCK_FILE_NAME: &str = ".bahn-target.lock";
 
 pub(crate) struct TargetLockGuard {
@@ -36,12 +36,12 @@ pub(crate) fn verify_erlc_installed() -> Result<(), eyre::Report> {
             "erlc is not installed, to compile and run mond code please install it"
         ))
     } else {
-        verify_otp_28()?;
+        verify_otp_version()?;
         Ok(())
     }
 }
 
-pub(crate) fn verify_otp_28() -> Result<(), eyre::Report> {
+pub(crate) fn verify_otp_version() -> Result<(), eyre::Report> {
     let release = otp_release()?;
     let major = parse_otp_major(&release)
         .ok_or_else(|| eyre::eyre!("failed to parse OTP release `{release}`"))?;
@@ -232,8 +232,8 @@ mod tests {
 
     #[test]
     fn parse_otp_major_handles_common_release_formats() {
-        assert_eq!(parse_otp_major("28"), Some(28));
-        assert_eq!(parse_otp_major("28.0.2"), Some(28));
+        assert_eq!(parse_otp_major("29"), Some(29));
+        assert_eq!(parse_otp_major("29.1.3"), Some(29));
         assert_eq!(parse_otp_major("25"), Some(25));
         assert_eq!(parse_otp_major("otp-28"), None);
         assert_eq!(parse_otp_major(""), None);

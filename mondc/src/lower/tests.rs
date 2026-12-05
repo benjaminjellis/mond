@@ -32,8 +32,8 @@ fn test_record_type_with_generics() {
     let (mut lowerer, file_id, sexprs) = setup(
         "
                 (type ['t] MyGenericType [
-                    (:name ~ String)
-                    (:data ~ 't)
+                    :name String
+                    :data 't
                 ])",
     );
 
@@ -63,7 +63,7 @@ fn test_record_type_with_nested_type_application() {
         "
                 (extern type ['p] Selector)
                 (type ['m] ContinuePayload [
-                    (:select ~ (Selector (Option 'm)))
+                    :select (Selector (Option 'm))
                 ])",
     );
 
@@ -94,7 +94,7 @@ fn test_record_type_with_function_field() {
     let (mut lowerer, file_id, sexprs) = setup(
         "
                 (type ['m] Builder [
-                    (:initialised ~ ((Subject 'm) -> Unit))
+                    :initialised ((Subject 'm) -> Unit)
                 ])",
     );
 
@@ -124,7 +124,7 @@ fn test_record_type_with_empty_parenthesized_type_reports_error() {
     let (mut lowerer, file_id, sexprs) = setup(
         "
                 (type Broken [
-                    (:value ~ ())
+                    :value ()
                 ])",
     );
 
@@ -143,9 +143,9 @@ fn test_record_type_with_empty_parenthesized_type_reports_error() {
 fn test_record_type() {
     let (mut lowerer, file_id, sexprs) = setup(
         "(type MyType [
-                        (:field_one ~ String)
-                        (:field_two ~ Int)
-                        (:field_three ~ Bool)
+                        :field_one String
+                        :field_two Int
+                        :field_three Bool
                         ])",
     );
 
@@ -174,7 +174,7 @@ fn test_record_type() {
 #[test]
 fn test_record_type_square_bracket_body() {
     let (mut lowerer, file_id, sexprs) =
-        setup("(pub type ExitMessage [(:pid ~ Pid) (:reason ~ ExitReason)])");
+        setup("(pub type ExitMessage [:pid Pid :reason ExitReason])");
 
     let exprs = lowerer.lower_file(file_id, &sexprs);
     assert!(lowerer.diagnostics.is_empty(), "{:?}", lowerer.diagnostics);
@@ -408,7 +408,7 @@ fn test_list_literal_lowering() {
     let expr = lowerer
         .lower_expr(file_id, &sexprs[0])
         .expect("lowering failed");
-    if let Expr::List(items, _) = expr {
+    if let Expr::List(items, _, _) = expr {
         assert_eq!(items.len(), 3);
         assert!(matches!(items[0], Expr::Literal(Literal::Int(1), _)));
         assert!(matches!(items[1], Expr::Literal(Literal::Int(2), _)));
@@ -511,7 +511,7 @@ fn test_let_with_continuation_fails() {
 
 #[test]
 fn test_match_wildcard_pattern() {
-    let (mut lowerer, file_id, sexprs) = setup("(match x _ ~> 0)");
+    let (mut lowerer, file_id, sexprs) = setup("(match x with _ -> 0)");
     let expr = lowerer
         .lower_expr(file_id, &sexprs[0])
         .expect("lowering failed");
@@ -528,7 +528,7 @@ fn test_match_wildcard_pattern() {
 
 #[test]
 fn test_match_literal_pattern() {
-    let (mut lowerer, file_id, sexprs) = setup("(match x 0 ~> True 1 ~> False _ ~> False)");
+    let (mut lowerer, file_id, sexprs) = setup("(match x with 0 -> True 1 -> False _ -> False)");
     let expr = lowerer
         .lower_expr(file_id, &sexprs[0])
         .expect("lowering failed");
@@ -652,7 +652,7 @@ fn test_variant_type_constructor_multi_payload() {
 
 #[test]
 fn test_variant_payload_regroups_unparenthesized_type_application() {
-    let src = "(type ['s 'm] ContinuePayload [(:state ~ 's) (:select ~ 'm)])\n\
+    let src = "(type ['s 'm] ContinuePayload [:state 's :select 'm])\n\
                (type ['s 'm] Next [(Continue ~ ContinuePayload 's 'm)])";
     let (mut lowerer, file_id, sexprs) = setup(src);
     let mut exprs = lowerer.lower_file(file_id, &sexprs);
@@ -676,7 +676,7 @@ fn test_variant_payload_regroups_unparenthesized_type_application() {
 
 #[test]
 fn test_variant_payload_regroups_applied_type_before_following_payload() {
-    let src = "(type ['s 'm] ContinuePayload [(:state ~ 's) (:select ~ 'm)])\n\
+    let src = "(type ['s 'm] ContinuePayload [:state 's :select 'm])\n\
                (type ['s 'm] Next [(Continue ~ ContinuePayload 's 'm Int)])";
     let (mut lowerer, file_id, sexprs) = setup(src);
     let mut exprs = lowerer.lower_file(file_id, &sexprs);
@@ -702,7 +702,7 @@ fn test_variant_payload_regroups_applied_type_before_following_payload() {
 
 #[test]
 fn test_match_constructor_patterns() {
-    let (mut lowerer, file_id, sexprs) = setup("(match x (Some y) ~> y None ~> 0)");
+    let (mut lowerer, file_id, sexprs) = setup("(match x with (Some y) -> y None -> 0)");
     let expr = lowerer
         .lower_expr(file_id, &sexprs[0])
         .expect("lowering failed");
@@ -1004,7 +1004,7 @@ fn test_let_binding_with_function_call_value() {
 
 #[test]
 fn test_match_multiple_arms() {
-    let src = "(match n 0 ~> False 1 ~> True _ ~> False)";
+    let src = "(match n with 0 -> False 1 -> True _ -> False)";
     let (mut lowerer, file_id, sexprs) = setup(src);
     let expr = lowerer
         .lower_expr(file_id, &sexprs[0])
@@ -1019,7 +1019,7 @@ fn test_match_multiple_arms() {
 
 #[test]
 fn test_match_guard_lowers_on_arm() {
-    let src = "(match x (Some y) if (> y 0) ~> y _ ~> 0)";
+    let src = "(match x with (Some y) if (> y 0) -> y _ -> 0)";
     let (mut lowerer, file_id, sexprs) = setup(src);
     let expr = lowerer
         .lower_expr(file_id, &sexprs[0])
@@ -1036,7 +1036,7 @@ fn test_match_guard_lowers_on_arm() {
 
 #[test]
 fn test_match_guard_requires_expression_after_if() {
-    let src = "(match x (Some y) if ~> y _ ~> 0)";
+    let src = "(match x with (Some y) if -> y _ -> 0)";
     let (mut lowerer, file_id, sexprs) = setup(src);
     let _ = lowerer.lower_expr(file_id, &sexprs[0]);
     assert!(!lowerer.diagnostics.is_empty());
@@ -1056,7 +1056,7 @@ fn test_do_sequences_expressions() {
     let decls = lowerer.lower_file(file_id, &sexprs);
     assert!(lowerer.diagnostics.is_empty(), "{:?}", lowerer.diagnostics);
     if let Declaration::Expression(Expr::LetFunc { value, .. }) = &decls[0] {
-        // (do e1 e2 e3) ~> LetLocal("_", e1, LetLocal("_", e2, e3))
+        // (do e1 e2 e3) -> LetLocal("_", e1, LetLocal("_", e2, e3))
         assert!(matches!(value.as_ref(), Expr::LetLocal { name, .. } if name == "_"));
     } else {
         panic!("expected LetFunc");
@@ -1070,7 +1070,7 @@ fn test_do_single_expr_is_identity() {
     let decls = lowerer.lower_file(file_id, &sexprs);
     assert!(lowerer.diagnostics.is_empty(), "{:?}", lowerer.diagnostics);
     if let Declaration::Expression(Expr::LetFunc { value, .. }) = &decls[0] {
-        // (do e) ~> e — no wrapping
+        // (do e) -> e — no wrapping
         assert!(!matches!(value.as_ref(), Expr::LetLocal { .. }));
     } else {
         panic!("expected LetFunc");
@@ -1089,7 +1089,7 @@ fn test_do_empty_is_error() {
 fn test_match_arm_multi_expr_suggests_do() {
     // Two call expressions in a match arm without `do` should produce an error
     // with a hint to use `do`.
-    let src = "(let f {x} (match x _ ~> (g x) (h x)))";
+    let src = "(let f {x} (match x with _ -> (g x) (h x)))";
     let (mut lowerer, file_id, sexprs) = setup(src);
     lowerer.lower_file(file_id, &sexprs);
     assert!(
@@ -1105,7 +1105,7 @@ fn test_match_arm_multi_expr_suggests_do() {
 
 #[test]
 fn test_variable_pattern_in_match() {
-    let src = "(match x n ~> n)";
+    let src = "(match x with n -> n)";
     let (mut lowerer, file_id, sexprs) = setup(src);
     let expr = lowerer
         .lower_expr(file_id, &sexprs[0])
@@ -1120,7 +1120,7 @@ fn test_variable_pattern_in_match() {
 
 #[test]
 fn test_bool_literal_patterns() {
-    let src = "(match b True ~> 0 False ~> 1)";
+    let src = "(match b with True -> 0 False -> 1)";
     let (mut lowerer, file_id, sexprs) = setup(src);
     let expr = lowerer
         .lower_expr(file_id, &sexprs[0])
@@ -1143,7 +1143,7 @@ fn test_bool_literal_patterns() {
 #[test]
 fn test_nullary_constructor_pattern() {
     // None as a bare constructor pattern (no payload)
-    let src = "(match x None ~> 0 (Some v) ~> v)";
+    let src = "(match x with None -> 0 (Some v) -> v)";
     let (mut lowerer, file_id, sexprs) = setup(src);
     let expr = lowerer
         .lower_expr(file_id, &sexprs[0])
@@ -1163,7 +1163,7 @@ fn test_nullary_constructor_pattern() {
 
 #[test]
 fn test_record_pattern() {
-    let src = "(match person (Person :name name :age age) ~> age)";
+    let src = "(match person with (Person :name name :age age) -> age)";
     let (mut lowerer, file_id, sexprs) = setup(src);
     let expr = lowerer
         .lower_expr(file_id, &sexprs[0])
@@ -1188,7 +1188,7 @@ fn test_record_pattern() {
 
 #[test]
 fn test_singleton_list_pattern_lowers_to_cons_empty() {
-    let src = "(match xs [t] ~> t)";
+    let src = "(match xs with [t] -> t)";
     let (mut lowerer, file_id, sexprs) = setup(src);
     let expr = lowerer
         .lower_expr(file_id, &sexprs[0])
@@ -1209,7 +1209,7 @@ fn test_singleton_list_pattern_lowers_to_cons_empty() {
 
 #[test]
 fn test_multi_head_list_cons_pattern_lowers_to_nested_cons() {
-    let src = "(match xs [h t | rest] ~> rest)";
+    let src = "(match xs with [h t | rest] -> rest)";
     let (mut lowerer, file_id, sexprs) = setup(src);
     let expr = lowerer
         .lower_expr(file_id, &sexprs[0])
@@ -1244,7 +1244,7 @@ fn test_multi_head_list_cons_pattern_lowers_to_nested_cons() {
 
 #[test]
 fn test_or_pattern_lowers_to_pattern_or() {
-    let src = "(match x 1 | 2 | 3 ~> True _ ~> False)";
+    let src = "(match x with (| 1 2 3) -> True _ -> False)";
     let (mut lowerer, file_id, sexprs) = setup(src);
     let expr = lowerer
         .lower_expr(file_id, &sexprs[0])
@@ -1261,8 +1261,45 @@ fn test_or_pattern_lowers_to_pattern_or() {
 }
 
 #[test]
+fn test_later_constructor_or_pattern_with_guard() {
+    let src = "(match x with None -> 0 (| (Some _) (Other _)) if (> 1 0) -> 1 _ -> 0)";
+    let (mut lowerer, file_id, sexprs) = setup(src);
+    let expr = lowerer
+        .lower_expr(file_id, &sexprs[0])
+        .expect("valid match");
+    assert!(lowerer.diagnostics.is_empty());
+    let Expr::Match { arms, .. } = expr else {
+        panic!("expected match");
+    };
+    assert!(matches!(&arms[1].patterns[..], [Pattern::Or(pats, _)] if pats.len() == 2));
+    assert!(arms[1].guard.is_some());
+}
+
+#[test]
+fn test_function_type_requires_each_arrow_operand() {
+    for ty in ["(-> Int)", "(Int ->)", "(Int -> -> Int)"] {
+        for src in [
+            format!("(type Handler [:handle {ty}])"),
+            format!("(type Handler [(Handle ~ {ty})])"),
+            format!("(extern let handle ~ {ty} erlang/abs)"),
+        ] {
+            let (mut lowerer, file_id, sexprs) = setup(&src);
+            assert!(lowerer.lower_file(file_id, &sexprs).is_empty(), "{src}");
+            assert!(
+                lowerer
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.message == "missing type before or after `->`"),
+                "{src}: {:?}",
+                lowerer.diagnostics
+            );
+        }
+    }
+}
+
+#[test]
 fn test_match_or_keyword_separator_is_rejected() {
-    let src = "(match x 1 or 2 ~> True _ ~> False)";
+    let src = "(match x 1 with or 2 -> True _ -> False)";
     let (mut lowerer, file_id, sexprs) = setup(src);
     let expr = lowerer.lower_expr(file_id, &sexprs[0]);
     assert!(expr.is_none(), "expected lowering to fail");
@@ -1282,7 +1319,7 @@ fn test_match_or_keyword_separator_is_rejected() {
 
 #[test]
 fn test_multi_target_match_lowers_two_targets() {
-    let src = "(match x y 1 1 ~> True _ _ ~> False)";
+    let src = "(match x y with 1 1 -> True _ _ -> False)";
     let (mut lowerer, file_id, sexprs) = setup(src);
     let expr = lowerer
         .lower_expr(file_id, &sexprs[0])
@@ -1351,7 +1388,7 @@ fn test_pub_type_is_pub() {
 
 #[test]
 fn test_pub_record_type_is_pub() {
-    let (mut lowerer, file_id, sexprs) = setup("(pub type Point [(:x ~ Int) (:y ~ Int)])");
+    let (mut lowerer, file_id, sexprs) = setup("(pub type Point [:x Int :y Int])");
     let exprs = lowerer.lower_file(file_id, &sexprs);
     assert!(lowerer.diagnostics.is_empty());
     if let Declaration::Type(TypeDecl::Record { is_pub, name, .. }) = &exprs[0] {
@@ -1363,8 +1400,26 @@ fn test_pub_record_type_is_pub() {
 }
 
 #[test]
+fn test_record_field_requires_one_type_expression() {
+    for src in ["(type Point [:x])", "(type Point [:x :y Int])"] {
+        let (mut lowerer, file_id, sexprs) = setup(src);
+        assert!(lowerer.lower_file(file_id, &sexprs).is_empty());
+        assert_eq!(lowerer.diagnostics[0].message, "expected a type after `:x`");
+    }
+}
+
+#[test]
+fn test_legacy_record_declarations_are_rejected() {
+    for src in ["(type Point [(:x ~ Int)])", "(type Point [:x ~ Int])"] {
+        let (mut lowerer, file_id, sexprs) = setup(src);
+        assert!(lowerer.lower_file(file_id, &sexprs).is_empty());
+        assert!(!lowerer.diagnostics.is_empty());
+    }
+}
+
+#[test]
 fn test_duplicate_record_field_rejected() {
-    let src = "(type LotsOfFields [(:record ~ String) (:record ~ String)])";
+    let src = "(type LotsOfFields [:record String :record String])";
     let (mut lowerer, file_id, sexprs) = setup(src);
     let decls = lowerer.lower_file(file_id, &sexprs);
     assert!(decls.is_empty(), "expected lowering to fail");
@@ -1563,8 +1618,8 @@ fn test_let_bind_desugars_to_result_match() {
 
 #[test]
 fn test_match_with_no_arms_is_error() {
-    // (match x) — no patterns at all
-    let (mut lowerer, file_id, sexprs) = setup("(match x)");
+    // (match x with) — no patterns at all
+    let (mut lowerer, file_id, sexprs) = setup("(match x with)");
     let result = lowerer.lower_expr(file_id, &sexprs[0]);
     assert!(result.is_none());
     assert!(!lowerer.diagnostics.is_empty());
@@ -1572,17 +1627,17 @@ fn test_match_with_no_arms_is_error() {
 
 #[test]
 fn test_match_missing_arrow_is_error() {
-    // (match x pat body) — missing ~>
-    let (mut lowerer, file_id, sexprs) = setup("(match x 0 1)");
-    let result = lowerer.lower_expr(file_id, &sexprs[0]);
-    assert!(result.is_none());
-    assert!(!lowerer.diagnostics.is_empty());
+    for src in ["(match x with 0 1)", "(match x with 0 ~> 1)"] {
+        let (mut lowerer, file_id, sexprs) = setup(src);
+        assert!(lowerer.lower_expr(file_id, &sexprs[0]).is_none());
+        assert!(!lowerer.diagnostics.is_empty());
+    }
 }
 
 #[test]
 fn test_match_missing_body_is_error() {
-    // (match x 0 ~>) — arrow present but no result expression
-    let (mut lowerer, file_id, sexprs) = setup("(match x 0 ~>)");
+    // (match x with 0 ->) — arrow present but no result expression
+    let (mut lowerer, file_id, sexprs) = setup("(match x with 0 ->)");
     let result = lowerer.lower_expr(file_id, &sexprs[0]);
     assert!(result.is_none());
     assert!(!lowerer.diagnostics.is_empty());
@@ -1595,6 +1650,27 @@ fn test_let_function_missing_body_is_error() {
     let exprs = lowerer.lower_file(file_id, &sexprs);
     assert!(exprs.is_empty());
     assert!(!lowerer.diagnostics.is_empty());
+}
+
+#[test]
+fn test_parameter_lists_reject_non_identifiers() {
+    for param in ["(x)", "42", "if", "module/name"] {
+        for src in [
+            format!("(let example {{{param}}} 0)"),
+            format!("(let example {{}} (f {{{param}}} -> 0))"),
+        ] {
+            let (mut lowerer, file_id, sexprs) = setup(&src);
+            assert!(lowerer.lower_file(file_id, &sexprs).is_empty(), "{src}");
+            assert!(
+                lowerer
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.message == "expected an identifier in the argument list"),
+                "{src}: {:?}",
+                lowerer.diagnostics
+            );
+        }
+    }
 }
 
 #[test]
@@ -1733,7 +1809,7 @@ fn test_variant_integer_in_body_rejected() {
 
 #[test]
 fn test_type_params_require_quote_prefix() {
-    let src = "(type ['a b] Pair [(:left ~ 'a) (:right ~ b)])";
+    let src = "(type ['a b] Pair [:left 'a :right b])";
     let (mut lowerer, file_id, sexprs) = setup(src);
     let exprs = lowerer.lower_file(file_id, &sexprs);
     assert!(exprs.is_empty(), "expected lowering to fail");
@@ -1800,4 +1876,35 @@ fn test_use_duplicate_import_name_rejected() {
     assert!(exprs.is_empty(), "expected lowering to fail");
     assert!(!lowerer.diagnostics.is_empty());
     assert_eq!(lowerer.diagnostics[0].message, "duplicate import in list");
+}
+
+#[test]
+fn rejects_legacy_match_and_malformed_list_tails() {
+    for (src, message) in [
+        ("(match x 0 -> 1)", "match requires `with`"),
+        ("(match x with 0 | 1 -> 2)", "use `(| pattern pattern ...)`"),
+        ("(match x y with 0 -> 1)", "missing pattern"),
+        ("[| tail]", "invalid list tail syntax"),
+        ("[head |]", "invalid list tail syntax"),
+        ("[head | |]", "invalid list tail syntax"),
+        (
+            "(match xs with [head | tail | extra] -> head)",
+            "invalid list tail syntax",
+        ),
+        (
+            "(match xs with (| 0 n) -> 0)",
+            "alternatives cannot bind names",
+        ),
+    ] {
+        let (mut lowerer, file_id, sexprs) = setup(src);
+        assert!(lowerer.lower_expr(file_id, &sexprs[0]).is_none(), "{src}");
+        assert!(
+            lowerer
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains(message)),
+            "{src}: {:?}",
+            lowerer.diagnostics
+        );
+    }
 }

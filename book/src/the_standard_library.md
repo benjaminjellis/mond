@@ -12,6 +12,7 @@ Here's an example:
 
 ```mond
 (use std/io)
+(use std/string)
 
 (let main {}
   (io/println "hello")
@@ -64,7 +65,7 @@ The language also provides syntactic sugar with `let?`. It chains operations tha
 
 This desugars to:
 
-`(match (might_fail) (Ok a) ~> (match (might_also_fail a) (Ok b) ~> (Ok (+ a b)) (Error e) ~> (Error e)) (Error e) ~> (Error e))`
+`(match (might_fail) with (Ok a) -> (match (might_also_fail a) with (Ok b) -> (Ok (+ a b)) (Error e) -> (Error e)) (Error e) -> (Error e))`
 
 If you run it, you'll see:
 
@@ -91,6 +92,7 @@ Minimal subject round-trip:
 
 ```mond
 (use std/process)
+(use std/result [Result])
 (use std/testing [assert_eq])
 
 (test
@@ -141,7 +143,9 @@ The core flow is:
 Simple decode:
 
 ```mond
+(use std/result [Result])
 (use std/testing [assert_eq])
+(use std/unknown)
 
 (test
   "unknown/int success"
@@ -151,6 +155,10 @@ Simple decode:
 Failure includes structured errors:
 
 ```mond
+(use std/result [Result])
+(use std/testing [assert_eq])
+(use std/unknown [DecodeError])
+
 (use std/testing [assert_eq])
 
 (test
@@ -164,7 +172,9 @@ Composed decoders:
 
 ```mond
 (use std/map)
+(use std/result [Result])
 (use std/testing [assert_eq])
+(use std/unknown)
 
 (let player_data {}
   (map/put "name" "Lucy" (map/new)))

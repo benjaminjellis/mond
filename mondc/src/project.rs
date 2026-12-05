@@ -1327,7 +1327,7 @@ mod tests {
                 "(use process [Name])\n\
                  (pub extern type ['arg 'data] Message)\n\
                  (pub type ['arg 'data] SupervisorRef [(NamedSupervisor ~ (Name (Message 'arg 'data)))])\n\
-                 (pub type ['arg 'data] Builder [(:name ~ (Name (Message 'arg 'data)))])\n\
+                 (pub type ['arg 'data] Builder [:name (Name (Message 'arg 'data))])\n\
                  (pub let named {name builder} (with builder :name name))\n\
                  (pub let get_by_name {name} (NamedSupervisor name))"
                     .to_string(),
@@ -1368,7 +1368,7 @@ mod tests {
         let src_modules = vec![
             (
                 "lib".to_string(),
-                "(pub type Header [(:name ~ String)])\n\
+                "(pub type Header [:name String])\n\
                  (pub let to_header {value} (Header :name value))"
                     .to_string(),
             ),

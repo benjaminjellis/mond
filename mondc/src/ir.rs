@@ -34,6 +34,7 @@ pub enum Expr {
     Tuple(Vec<Expr>),
     /// `[1, 2, 3]` — Erlang list
     List(Vec<Expr>),
+    ListWithTail(Vec<Expr>, Box<Expr>),
     /// `fun(Param) -> Body end`
     Fun(String, Box<Expr>),
     /// `F(Arg)` — single-arg call (curried)

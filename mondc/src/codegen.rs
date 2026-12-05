@@ -524,7 +524,7 @@ fn expr_uses_debug(expr: &ast::Expr) -> bool {
     match expr {
         ast::Expr::Debug { .. } => true,
         ast::Expr::Literal(_, _) | ast::Expr::Variable(_, _) => false,
-        ast::Expr::List(items, _) => items.iter().any(expr_uses_debug),
+        ast::Expr::List(items, tail, _) => items.iter().chain(tail.as_deref()).any(expr_uses_debug),
         ast::Expr::LetFunc { value, .. } => expr_uses_debug(value),
         ast::Expr::LetLocal { value, body, .. } => expr_uses_debug(value) || expr_uses_debug(body),
         ast::Expr::If {
@@ -918,12 +918,19 @@ fn lower_expr_with_renames(
 
         ast::Expr::Variable(name, _) => lower_variable(name, ctx, renames),
 
-        ast::Expr::List(items, _) => ir::Expr::List(
-            items
+        ast::Expr::List(items, tail, _) => {
+            let items = items
                 .iter()
-                .map(|e| lower_expr_with_renames(e, ctx, renames, fresh_idx))
-                .collect(),
-        ),
+                .map(|item| lower_expr_with_renames(item, ctx, renames, fresh_idx))
+                .collect();
+            match tail {
+                Some(tail) => ir::Expr::ListWithTail(
+                    items,
+                    Box::new(lower_expr_with_renames(tail, ctx, renames, fresh_idx)),
+                ),
+                None => ir::Expr::List(items),
+            }
+        }
 
         ast::Expr::LetLocal {
             name, value, body, ..
@@ -991,14 +998,8 @@ fn lower_expr_with_renames(
                 let scrutinee_var = format!("MatchScrut{}__", *fresh_idx);
                 *fresh_idx += 1;
                 let scrutinee_ref = ir::Expr::Var(scrutinee_var.clone());
-                let clauses = lower_match_case_clauses(
-                    targets.len(),
-                    arms,
-                    &scrutinee_ref,
-                    ctx,
-                    renames,
-                    fresh_idx,
-                );
+                let clauses =
+                    lower_match_case_clauses(arms, &scrutinee_ref, ctx, renames, fresh_idx);
                 let case_expr = ir::Expr::Case(Box::new(scrutinee_ref.clone()), clauses);
                 return ir::Expr::Let(scrutinee_var, Box::new(scrutinee), Box::new(case_expr));
             }
@@ -1022,18 +1023,8 @@ fn lower_expr_with_renames(
                 }
                 arm_renames.extend(pattern_renames.clone());
                 let body_ir = lower_expr_with_renames(&arm.body, ctx, &arm_renames, fresh_idx);
-                if targets.len() == 1 {
-                    for pat in top_level_pattern_alternatives(&arm.patterns[0]) {
-                        ir_arms.push((lower_pattern(pat, ctx, &pattern_renames), body_ir.clone()));
-                    }
-                } else {
-                    let pat = ir::Pattern::Tuple(
-                        arm.patterns
-                            .iter()
-                            .map(|p| lower_pattern(p, ctx, &pattern_renames))
-                            .collect(),
-                    );
-                    ir_arms.push((pat, body_ir));
+                for pat in lower_arm_patterns(&arm.patterns, ctx, &pattern_renames) {
+                    ir_arms.push((pat, body_ir.clone()));
                 }
             }
 
@@ -1222,7 +1213,9 @@ fn lower_call(
         }
 
         // Qualified function variable (`module/function`) in call position.
-        if let Some((module, function)) = name.split_once('/') {
+        if let Some((module, function)) = name.split_once('/')
+            && !module.is_empty()
+        {
             let erl_module = ctx
                 .module_aliases
                 .get(module)
@@ -1483,16 +1476,11 @@ fn lower_pattern(pat: &ast::Pattern, ctx: &Ctx, renames: &HashMap<String, String
             ir::Pattern::Tuple(items)
         }
 
-        ast::Pattern::Or(pats, _) => {
-            // Or-patterns are expanded by the caller via expand_or_pattern
-            // If we get here directly, just use the first alternative
-            lower_pattern(&pats[0], ctx, renames)
-        }
+        ast::Pattern::Or(..) => unreachable!("or-patterns are expanded before lowering"),
     }
 }
 
 fn lower_match_case_clauses(
-    targets_len: usize,
     arms: &[ast::MatchArm],
     scrutinee_ref: &ir::Expr,
     ctx: &Ctx,
@@ -1503,14 +1491,7 @@ fn lower_match_case_clauses(
         return vec![(ir::Pattern::Any, match_case_clause_error(scrutinee_ref))];
     };
 
-    let rest = lower_match_case_clauses(
-        targets_len,
-        &arms[1..],
-        scrutinee_ref,
-        ctx,
-        renames,
-        fresh_idx,
-    );
+    let rest = lower_match_case_clauses(&arms[1..], scrutinee_ref, ctx, renames, fresh_idx);
 
     let mut arm_renames = renames.clone();
     let mut pattern_renames: HashMap<String, String> = HashMap::new();
@@ -1545,22 +1526,8 @@ fn lower_match_case_clauses(
     };
 
     let mut clauses = Vec::new();
-    if targets_len == 1 {
-        for pat in top_level_pattern_alternatives(&first.patterns[0]) {
-            clauses.push((
-                lower_pattern(pat, ctx, &pattern_renames),
-                guarded_body.clone(),
-            ));
-        }
-    } else {
-        let pat = ir::Pattern::Tuple(
-            first
-                .patterns
-                .iter()
-                .map(|p| lower_pattern(p, ctx, &pattern_renames))
-                .collect(),
-        );
-        clauses.push((pat, guarded_body));
+    for pat in lower_arm_patterns(&first.patterns, ctx, &pattern_renames) {
+        clauses.push((pat, guarded_body.clone()));
     }
     clauses.extend(rest);
     clauses
@@ -1607,10 +1574,80 @@ fn collect_pattern_vars(pat: &ast::Pattern, out: &mut Vec<String>) {
     }
 }
 
-fn top_level_pattern_alternatives(pat: &ast::Pattern) -> Vec<&ast::Pattern> {
-    match pat {
-        ast::Pattern::Or(pats, _) => pats.iter().collect(),
-        _ => vec![pat],
+fn lower_arm_patterns(
+    patterns: &[ast::Pattern],
+    ctx: &Ctx,
+    renames: &HashMap<String, String>,
+) -> Vec<ir::Pattern> {
+    expand_pattern_row(patterns)
+        .into_iter()
+        .map(|row| {
+            let mut lowered = row.iter().map(|pat| lower_pattern(pat, ctx, renames));
+            if patterns.len() == 1 {
+                lowered.next().expect("one pattern in the arm")
+            } else {
+                ir::Pattern::Tuple(lowered.collect())
+            }
+        })
+        .collect()
+}
+
+fn expand_pattern_row(patterns: &[ast::Pattern]) -> Vec<Vec<ast::Pattern>> {
+    let mut rows = vec![Vec::new()];
+    for pattern in patterns {
+        let choices = expand_pattern(pattern);
+        rows = rows
+            .into_iter()
+            .flat_map(|row| {
+                choices.iter().map(move |choice| {
+                    let mut row = row.clone();
+                    row.push(choice.clone());
+                    row
+                })
+            })
+            .collect();
+    }
+    rows
+}
+
+fn expand_pattern(pattern: &ast::Pattern) -> Vec<ast::Pattern> {
+    use ast::Pattern;
+    match pattern {
+        Pattern::Or(alternatives, _) => alternatives.iter().flat_map(expand_pattern).collect(),
+        Pattern::Constructor(name, args, span) => expand_pattern_row(args)
+            .into_iter()
+            .map(|args| Pattern::Constructor(name.clone(), args, span.clone()))
+            .collect(),
+        Pattern::Cons(head, tail, span) => {
+            let tails = expand_pattern(tail);
+            expand_pattern(head)
+                .into_iter()
+                .flat_map(|head| {
+                    tails.iter().map(move |tail| {
+                        Pattern::Cons(Box::new(head.clone()), Box::new(tail.clone()), span.clone())
+                    })
+                })
+                .collect()
+        }
+        Pattern::Record { name, fields, span } => {
+            let patterns = fields
+                .iter()
+                .map(|(_, pat, _)| pat.clone())
+                .collect::<Vec<_>>();
+            expand_pattern_row(&patterns)
+                .into_iter()
+                .map(|row| Pattern::Record {
+                    name: name.clone(),
+                    fields: fields
+                        .iter()
+                        .zip(row)
+                        .map(|((field, _, span), pat)| (field.clone(), pat, span.clone()))
+                        .collect(),
+                    span: span.clone(),
+                })
+                .collect()
+        }
+        _ => vec![pattern.clone()],
     }
 }
 
@@ -1812,7 +1849,7 @@ fn emit_expr(expr: &ir::Expr) -> String {
     match expr {
         ir::Expr::Atom(s) => quote_atom(s),
         ir::Expr::Int(n) => n.to_string(),
-        ir::Expr::Float(f) => format!("{f}"),
+        ir::Expr::Float(f) => emit_float(*f),
         ir::Expr::Str(s) => format!("<<\"{}\"/utf8>>", escape_str(s)),
         ir::Expr::Var(s) => s.clone(),
         ir::Expr::FunRef(name) => format!("fun {}/1", quote_atom(name)),
@@ -1825,6 +1862,11 @@ fn emit_expr(expr: &ir::Expr) -> String {
                 "{{{}}}",
                 items.iter().map(emit_expr).collect::<Vec<_>>().join(", ")
             )
+        }
+
+        ir::Expr::ListWithTail(items, tail) => {
+            let heads = items.iter().map(emit_expr).collect::<Vec<_>>().join(", ");
+            format!("[{heads} | {}]", emit_expr(tail))
         }
 
         ir::Expr::List(items) => {
@@ -1905,6 +1947,14 @@ fn emit_expr(expr: &ir::Expr) -> String {
     }
 }
 
+fn emit_float(value: f64) -> String {
+    let mut literal = value.to_string();
+    if !literal.contains('.') {
+        literal.push_str(".0");
+    }
+    literal
+}
+
 fn escape_str(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
@@ -1915,7 +1965,7 @@ fn emit_pattern(pat: &ir::Pattern) -> String {
         ir::Pattern::Var(s) => s.clone(),
         ir::Pattern::Atom(s) => quote_atom(s),
         ir::Pattern::Int(n) => n.to_string(),
-        ir::Pattern::Float(f) => format!("{f}"),
+        ir::Pattern::Float(f) => emit_float(*f),
         ir::Pattern::Str(s) => format!("<<\"{}\"/utf8>>", escape_str(s)),
         ir::Pattern::Tuple(items) => {
             format!(
@@ -1953,6 +2003,32 @@ mod tests {
     use crate::ir;
 
     #[test]
+    fn list_prefix_and_tail_lower_to_erlang_list_construction() {
+        let erl = crate::compile("test", "(let prepend {xs} [1 2 | xs])").unwrap();
+        assert!(erl.contains("[1, 2 | Xs]"), "{erl}");
+    }
+
+    #[test]
+    fn nested_alternatives_expand_across_match_targets() {
+        let erl = crate::compile("test",
+            "(let classify {xs yes} (match xs yes with [(| 0 1) | rest] (| True False) -> rest _ _ -> []))"
+        ).unwrap();
+        for combination in ["{[0 | Rest", "{[1 | Rest", ", true} ->", ", false} ->"] {
+            assert!(erl.contains(combination), "{erl}");
+        }
+    }
+
+    #[test]
+    fn whole_number_floats_keep_their_decimal_in_erlang() {
+        let src = "(let main {} (match 1.0 with 1.0 -> -0.0 _ -> 2.0))";
+        let erl = crate::compile("test", src).unwrap();
+        assert!(erl.contains("case 1.0 of"), "{erl}");
+        assert!(erl.contains("1.0 ->"), "{erl}");
+        assert!(erl.contains("-0.0"), "{erl}");
+        assert!(erl.contains("2.0"), "{erl}");
+    }
+
+    #[test]
     fn modules_without_debug_do_not_emit_debug_helpers_or_type_info() {
         let erl = crate::compile("test", "(let main {} 1)").unwrap();
         assert!(
@@ -1969,7 +2045,7 @@ mod tests {
     fn debug_uses_schema_driven_helpers_in_dev_builds() {
         let src = r#"
 (type Failure [InvalidPid (BadStatus ~ Int)])
-(type RetryState [(:attempt ~ Int) (:retry_after ~ Int)])
+(type RetryState [:attempt Int :retry_after Int])
 (let main {}
   (debug (RetryState :attempt 1 :retry_after 5)))
 "#;
@@ -2082,6 +2158,17 @@ mod tests {
     }
 
     #[test]
+    fn division_operators_lower_in_full_and_partial_calls() {
+        let src = "(let int_div {} (/ 6 2))
+                   (let float_div {} (/. 6.0 2.0))
+                   (let halve {} (/. 6.0))";
+        let erl = crate::compile("test", src).unwrap();
+        assert!(erl.contains("(6 div 2)"), "{erl}");
+        assert!(erl.contains("(6.0 / 2.0)"), "{erl}");
+        assert!(erl.contains("(A__ / B__)"), "{erl}");
+    }
+
+    #[test]
     fn int_modulo_lowers_to_erlang_rem() {
         let src = r#"
 (let mod_two {x} (% x 2))
@@ -2098,9 +2185,9 @@ mod tests {
         let src = r#"
 (type Token [A B C D E F])
 (let classify {token}
-  (match token
-    A | B | C ~> 1
-    D | E | F ~> 0))
+  (match token with
+    (| A B C) -> 1
+    (| D E F) -> 0))
 "#;
         let erl = crate::compile("test", src).unwrap();
         assert!(
@@ -2185,7 +2272,7 @@ mod tests {
     #[test]
     fn record_constructor_named_fields_follow_declaration_order() {
         let src = r#"
-(type Point [(:x ~ Int) (:y ~ Int)])
+(type Point [:x Int :y Int])
 (let main {} (:x (Point :y 2 :x 1)))
 "#;
         let erl = crate::compile("test", src).unwrap();
@@ -2198,7 +2285,7 @@ mod tests {
     #[test]
     fn record_update_lowers_to_setelement() {
         let src = r#"
-(type Point [(:x ~ Int) (:y ~ Int)])
+(type Point [:x Int :y Int])
 (let main {} (:x (with (Point :x 1 :y 2) :x 10)))
 "#;
         let erl = crate::compile("test", src).unwrap();
@@ -2211,8 +2298,8 @@ mod tests {
     #[test]
     fn polymorphic_field_access_lowers_to_tag_dispatch() {
         let src = r#"
-(type ContinuePayload [(:id ~ Int) (:selector ~ Int)])
-(type Initialised [(:selector ~ Bool)])
+(type ContinuePayload [:id Int :selector Int])
+(type Initialised [:selector Bool])
 (let read_selector {x} (:selector x))
 (let main {} (read_selector (ContinuePayload :id 0 :selector 1)))
 "#;
@@ -2234,8 +2321,8 @@ mod tests {
     #[test]
     fn polymorphic_record_update_lowers_to_tag_dispatch() {
         let src = r#"
-(type ContinuePayload [(:id ~ Int) (:selector ~ Int)])
-(type Initialised [(:selector ~ Bool)])
+(type ContinuePayload [:id Int :selector Int])
+(type Initialised [:selector Bool])
 (let set_selector {x v} (with x :selector v))
 (let main {} (set_selector (ContinuePayload :id 0 :selector 1) 2))
 "#;
@@ -2276,7 +2363,7 @@ mod tests {
     #[test]
     fn single_arg_function_param_can_shadow_top_level_function_name() {
         let src = r#"
-(type FileInfo [(:mode ~ Int)])
+(type FileInfo [:mode Int])
 (let file_info {x} x)
 (let read_mode {file_info} (:mode file_info))
 "#;

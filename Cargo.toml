@@ -4,13 +4,12 @@ members = ["mondc", "mond-lsp", "bahn", "mond-format"]
 
 [workspace.package]
 edition = "2024"
-version = "0.0.20"
+version = "0.0.21"
 
 [workspace.dependencies]
 codespan-reporting = "0.13"
 clap = "4.5.60"
 eyre = "0.6.12"
-include_dir = "0.7"
 logos = "0.16"
 toml = "1.0"
 toml_edit = "0.22.27"

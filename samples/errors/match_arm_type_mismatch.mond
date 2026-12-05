@@ -5,6 +5,6 @@
   (Some ~ 'a)])
 
 (let unwrap {opt}
-  (match opt
-    (Some x) ~> (+ x 1)
-    None ~> False))
+  (match opt with
+    (Some x) -> (+ x 1)
+    None -> False))

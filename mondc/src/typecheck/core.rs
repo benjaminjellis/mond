@@ -1068,7 +1068,7 @@ pub(super) fn generalize(env: &TypeEnv, ty: &Rc<Type>, preds: &[Predicate]) -> S
 pub(super) fn is_non_expansive(expr: &Expr) -> bool {
     match expr {
         Expr::Literal(_, _) | Expr::Variable(_, _) | Expr::Lambda { .. } => true,
-        Expr::List(items, _) => items.iter().all(is_non_expansive),
+        Expr::List(items, tail, _) => items.iter().chain(tail.as_deref()).all(is_non_expansive),
         Expr::RecordConstruct { fields, .. } => {
             fields.iter().all(|(_, value)| is_non_expansive(value))
         }

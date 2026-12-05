@@ -73,7 +73,7 @@ pub enum TypeSig {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TypeDecl {
-    /// (type MyType [(:field ~ Type) ...])
+    /// (type MyType [:field Type ...])
     Record {
         is_pub: bool,
         name: String,
@@ -101,7 +101,7 @@ pub struct ExternTypeInfo {
 pub enum Expr {
     Literal(Literal, Range<usize>),
     Variable(String, Range<usize>),
-    List(Vec<Expr>, Range<usize>),
+    List(Vec<Expr>, Option<Box<Expr>>, Range<usize>),
     /// (let name {args} body) — top-level named function, always self-recursive, no continuation
     LetFunc {
         is_pub: bool,
@@ -221,7 +221,7 @@ impl Expr {
         match self {
             Expr::Literal(_, s) => s.clone(),
             Expr::Variable(_, s) => s.clone(),
-            Expr::List(_, s) => s.clone(),
+            Expr::List(_, _, s) => s.clone(),
             Expr::LetFunc { span, .. } => span.clone(),
             Expr::LetLocal { span, .. } => span.clone(),
             Expr::If { span, .. } => span.clone(),

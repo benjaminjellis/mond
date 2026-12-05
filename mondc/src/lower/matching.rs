@@ -7,90 +7,29 @@ impl Lowerer {
         items: &[SExpr],
         span: Range<usize>,
     ) -> Option<Expr> {
-        // items[0] = match keyword; items[1..] = targets followed by arms.
-        // Minimum valid: (match x pat ~> res) = 5 items.
-        if items.len() < 5 {
-            self.error(
-                Diagnostic::error()
-                    .with_message("match expression is too short")
-                    .with_labels(vec![Label::primary(file_id, span.clone())])
-                    .with_notes(vec![
-                        "syntax: (match <target> <pattern> ~> <expr> ...)".into(),
-                    ]),
-            );
-            return None;
-        }
-
-        // Find the position of the first '~>' arrow in items[1..].
-        let first_arrow = items[1..]
+        let Some(with) = items
             .iter()
-            .position(|s| matches!(s, SExpr::Atom(t) if matches!(t.kind, TokenKind::Arrow)));
-        let Some(first_arrow) = first_arrow else {
+            .position(|item| matches!(item, SExpr::Atom(t) if t.kind == TokenKind::With))
+        else {
             self.error(
                 Diagnostic::error()
-                    .with_message("match expression has no arms")
-                    .with_labels(vec![Label::primary(file_id, span.clone())])
+                    .with_message("match requires `with` after the targets")
+                    .with_labels(vec![Label::primary(file_id, span)])
                     .with_notes(vec![
-                        "syntax: (match <target> <pattern> ~> <expr> ...)".into(),
+                        "syntax: (match target ... with pattern ... -> result ...)".into(),
                     ]),
             );
             return None;
         };
-        // first_arrow is index within items[1..], so absolute index = first_arrow + 1.
-        let first_arrow_abs = first_arrow + 1;
-
-        // items[1..first_arm_head_end] are targets + first-arm patterns.
-        // If the first arm has a guard (`... if <expr> ~>`), strip the guard
-        // marker and expression from this prefix before inferring target count.
-        let mut first_arm_head_end = first_arrow_abs;
-        if first_arm_head_end >= 2
-            && matches!(
-                items.get(first_arm_head_end - 1),
-                Some(SExpr::Atom(t)) if matches!(t.kind, TokenKind::If)
-            )
-        {
-            let if_span = items[first_arm_head_end - 1].span();
+        if with == 1 || with + 1 == items.len() {
             self.error(
                 Diagnostic::error()
-                    .with_message("missing guard expression after `if` in match arm")
-                    .with_labels(vec![Label::primary(file_id, if_span)]),
+                    .with_message("match requires at least one target and one arm")
+                    .with_labels(vec![Label::primary(file_id, items[with].span())]),
             );
             return None;
         }
-        if first_arm_head_end >= 3
-            && matches!(
-                items.get(first_arm_head_end - 2),
-                Some(SExpr::Atom(t)) if matches!(t.kind, TokenKind::If)
-            )
-        {
-            first_arm_head_end -= 2;
-        }
-
-        // Detect or-patterns: if any match-alternative separator appears
-        // before the first arrow, single-target mode.
-        let has_or = items[1..first_arm_head_end]
-            .iter()
-            .any(|s| self.is_match_alt_separator(file_id, s));
-
-        let n_targets = if has_or {
-            1
-        } else {
-            // items between 'match' and first arm arrow, excluding optional guard prefix
-            let n_items = first_arm_head_end - 1;
-            if n_items == 0 || n_items % 2 != 0 {
-                self.error(
-                    Diagnostic::error()
-                        .with_message("match has an unequal number of targets and patterns")
-                        .with_labels(vec![Label::primary(file_id, span.clone())])
-                        .with_notes(vec![
-                            "each arm must have the same number of patterns as there are targets"
-                                .into(),
-                        ]),
-                );
-                return None;
-            }
-            n_items / 2
-        };
+        let n_targets = with - 1;
 
         // Parse targets.
         let mut targets = Vec::with_capacity(n_targets);
@@ -99,14 +38,16 @@ impl Lowerer {
         }
 
         // Parse arms. cursor starts just after the targets.
-        let mut cursor = 1 + n_targets;
+        let mut cursor = with + 1;
         let mut arms = Vec::new();
 
         while cursor < items.len() {
             let mut arm_patterns = Vec::with_capacity(n_targets);
 
             for _i in 0..n_targets {
-                if cursor >= items.len() {
+                if cursor >= items.len()
+                    || matches!(&items[cursor], SExpr::Atom(t) if matches!(t.kind, TokenKind::ThinArrow | TokenKind::If))
+                {
                     self.error(
                         Diagnostic::error()
                             .with_message("incomplete match arm: missing pattern")
@@ -118,45 +59,29 @@ impl Lowerer {
                 let pat = self.lower_pattern(file_id, &items[cursor])?;
                 cursor += 1;
 
-                // In single-target mode, collect `|`-separated alternatives.
-                let final_pat = if n_targets == 1 {
-                    let mut or_pats = vec![pat];
-                    while let Some(SExpr::Atom(t)) = items.get(cursor) {
-                        if self.is_match_alt_separator(file_id, &items[cursor]) {
-                            cursor += 1; // consume separator
-                            if cursor >= items.len() {
-                                self.error(
-                                    Diagnostic::error()
-                                        .with_message("expected a pattern after '|'")
-                                        .with_labels(vec![Label::primary(file_id, t.span.clone())]),
-                                );
-                                return None;
-                            }
-                            let next = self.lower_pattern(file_id, &items[cursor])?;
-                            cursor += 1;
-                            or_pats.push(next);
-                        } else {
-                            break;
-                        }
-                    }
-                    if or_pats.len() == 1 {
-                        or_pats.remove(0)
-                    } else {
-                        Pattern::Or(or_pats, span.clone())
-                    }
-                } else {
-                    pat
-                };
-
-                arm_patterns.push(final_pat);
+                arm_patterns.push(pat);
             }
 
-            // Optional guard: `... if <guard-expr> ~> ...`
+            if items
+                .get(cursor)
+                .is_some_and(|item| self.is_pipe_separator(file_id, item))
+            {
+                self.error(
+                    Diagnostic::error()
+                        .with_message("use `(| pattern pattern ...)` for alternatives")
+                        .with_labels(vec![Label::primary(file_id, items[cursor].span())]),
+                );
+                return None;
+            }
+
+            // Optional guard: `... if <guard-expr> -> ...`
             let guard = match items.get(cursor) {
                 Some(SExpr::Atom(token)) if matches!(token.kind, TokenKind::If) => {
                     let if_span = token.span.clone();
                     cursor += 1;
-                    let Some(guard_sexpr) = items.get(cursor) else {
+                    let Some(guard_sexpr) = items.get(cursor).filter(
+                        |item| !matches!(item, SExpr::Atom(t) if t.kind == TokenKind::ThinArrow),
+                    ) else {
                         self.error(
                             Diagnostic::error()
                                 .with_message("missing guard expression after `if` in match arm")
@@ -171,19 +96,22 @@ impl Lowerer {
                 _ => None,
             };
 
-            // Expect and consume '~>'.
+            // Expect and consume '->'.
             match items.get(cursor) {
-                Some(SExpr::Atom(token)) if matches!(token.kind, TokenKind::Arrow) => {
+                Some(SExpr::Atom(token)) if matches!(token.kind, TokenKind::ThinArrow) => {
                     cursor += 1;
                 }
                 _ => {
                     self.error(
                         Diagnostic::error()
                             .with_message(
-                                "match arms must use '~>' to separate the pattern and result",
+                                "match arms must use '->' to separate the pattern and result",
                             )
-                            .with_notes(vec!["help: write `pattern ~> expression`".to_string()])
-                            .with_labels(vec![Label::primary(file_id, span.clone())]),
+                            .with_notes(vec![format!("each arm must have exactly {n_targets} pattern(s), one for each target")])
+                            .with_labels(vec![Label::primary(
+                                file_id,
+                                items.get(cursor).map(SExpr::span).unwrap_or_else(|| span.clone()),
+                            )]),
                     );
                     return None;
                 }
@@ -195,7 +123,7 @@ impl Lowerer {
                 None => {
                     self.error(
                         Diagnostic::error()
-                            .with_message("missing result expression after '~>'")
+                            .with_message("missing result expression after '->'")
                             .with_labels(vec![Label::primary(file_id, span.clone())]),
                     );
                     return None;
@@ -205,7 +133,7 @@ impl Lowerer {
             cursor += 1;
 
             // Check for the common mistake of writing multiple expressions in a match arm
-            // without `do`. The next item is a Round (call expression) but there's no `~>`
+            // without `do`. The next item is a Round (call expression) but there's no `->`
             // n_targets positions after it, meaning it can't be a pattern-arrow pair.
             if let Some(next) = items.get(cursor)
                 && matches!(next, SExpr::Round(..))
@@ -219,7 +147,7 @@ impl Lowerer {
                             )
                             .with_labels(vec![Label::primary(file_id, next.span())])
                             .with_notes(vec![
-                                "help: wrap the expressions in `do`: `pat ~> (do expr1 expr2 ...)`"
+                                "help: wrap the expressions in `do`: `pat -> (do expr1 expr2 ...)`"
                                     .to_string(),
                             ]),
                     );
@@ -241,7 +169,7 @@ impl Lowerer {
         })
     }
 
-    fn is_match_alt_separator(&self, file_id: usize, sexpr: &SExpr) -> bool {
+    pub(super) fn is_pipe_separator(&self, file_id: usize, sexpr: &SExpr) -> bool {
         let SExpr::Atom(token) = sexpr else {
             return false;
         };
@@ -250,15 +178,7 @@ impl Lowerer {
     }
 
     fn looks_like_match_arm_start(&self, items: &[SExpr], cursor: usize, n_targets: usize) -> bool {
-        let mut idx = cursor;
-
-        for _ in 0..n_targets {
-            if idx >= items.len() {
-                return false;
-            }
-            idx += 1;
-        }
-
+        let mut idx = cursor + n_targets;
         if matches!(
             items.get(idx),
             Some(SExpr::Atom(token)) if matches!(token.kind, TokenKind::If)
@@ -272,7 +192,7 @@ impl Lowerer {
 
         matches!(
             items.get(idx),
-            Some(SExpr::Atom(token)) if matches!(token.kind, TokenKind::Arrow)
+            Some(SExpr::Atom(token)) if matches!(token.kind, TokenKind::ThinArrow)
         )
     }
 
@@ -345,6 +265,31 @@ impl Lowerer {
             }
 
             SExpr::Round(items, span) => {
+                if let [head, alternatives @ ..] = items.as_slice()
+                    && self.is_pipe_separator(file_id, head)
+                {
+                    if alternatives.len() < 2 {
+                        self.error(
+                            Diagnostic::error()
+                                .with_message("an or-pattern needs at least two alternatives")
+                                .with_labels(vec![Label::primary(file_id, span.clone())]),
+                        );
+                        return None;
+                    }
+                    let patterns = alternatives
+                        .iter()
+                        .map(|item| self.lower_pattern(file_id, item))
+                        .collect::<Option<Vec<_>>>()?;
+                    if patterns.iter().any(pattern_binds_name) {
+                        self.error(
+                            Diagnostic::error()
+                                .with_message("or-pattern alternatives cannot bind names")
+                                .with_labels(vec![Label::primary(file_id, span.clone())]),
+                        );
+                        return None;
+                    }
+                    return Some(Pattern::Or(patterns, span.clone()));
+                }
                 if let [SExpr::Atom(token), rest @ ..] = items.as_slice() {
                     let name = match &token.kind {
                         TokenKind::Ident => self.source_at(file_id, token.span.clone()).to_string(),
@@ -432,68 +377,18 @@ impl Lowerer {
             // - `[a b c]`       => sugar for `[a | [b | [c | []]]]`
             // - `[a b | tail]`  => sugar for `[a | [b | tail]]`
             SExpr::Square(items, span) => {
-                if items.is_empty() {
-                    return Some(Pattern::EmptyList(span.clone()));
+                let (heads, tail) = self.split_list_tail(file_id, items, span.clone())?;
+                let mut pattern = match tail {
+                    Some(tail) => self.lower_pattern(file_id, tail)?,
+                    None => Pattern::EmptyList(span.clone()),
+                };
+                for head in heads.iter().rev() {
+                    let head = self.lower_pattern(file_id, head)?;
+                    pattern = Pattern::Cons(Box::new(head), Box::new(pattern), span.clone());
                 }
-                // Find all `|` separators, if any.
-                let pipe_positions: Vec<usize> = items
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(idx, item)| {
-                        if let SExpr::Atom(t) = item
-                            && t.kind == TokenKind::Operator
-                            && self.source_at(file_id, t.span.clone()) == "|"
-                        {
-                            return Some(idx);
-                        }
-                        None
-                    })
-                    .collect();
-
-                match pipe_positions.as_slice() {
-                    // `[a b c]` -> `[a | [b | [c | []]]]`
-                    [] => {
-                        let mut acc = Pattern::EmptyList(span.clone());
-                        for head_expr in items.iter().rev() {
-                            let head = self.lower_pattern(file_id, head_expr)?;
-                            acc = Pattern::Cons(Box::new(head), Box::new(acc), span.clone());
-                        }
-                        Some(acc)
-                    }
-
-                    // `[h1 h2 ... | tail]`
-                    [pipe_pos] if *pipe_pos > 0 && (*pipe_pos + 2) == items.len() => {
-                        let heads = &items[..*pipe_pos];
-                        let tail = self.lower_pattern(file_id, &items[*pipe_pos + 1])?;
-                        let mut acc = tail;
-                        for head_expr in heads.iter().rev() {
-                            let head = self.lower_pattern(file_id, head_expr)?;
-                            acc = Pattern::Cons(Box::new(head), Box::new(acc), span.clone());
-                        }
-                        Some(acc)
-                    }
-
-                    _ => {
-                        self.error(
-                            Diagnostic::error()
-                                .with_code("E005")
-                                .with_message("invalid list pattern")
-                                .with_labels(vec![
-                                    Label::primary(file_id, span.clone()).with_message(
-                                        "expected `[]`, `[h1 ... hn]`, or `[h1 ... hn | tail]`",
-                                    ),
-                                ])
-                                .with_notes(vec![
-                                    "hint: examples: `[x]`, `[x y]`, `[h | t]`, `[h1 h2 | t]`"
-                                        .into(),
-                                ]),
-                        );
-                        None
-                    }
-                }
+                Some(pattern)
             }
 
-            // Rejection of syntax variants not valid in patterns
             other => {
                 let span = other.span();
                 self.error(
@@ -511,5 +406,17 @@ impl Lowerer {
                 None
             }
         }
+    }
+}
+
+fn pattern_binds_name(pattern: &Pattern) -> bool {
+    match pattern {
+        Pattern::Variable(..) => true,
+        Pattern::Constructor(_, args, _) | Pattern::Or(args, _) => {
+            args.iter().any(pattern_binds_name)
+        }
+        Pattern::Cons(head, tail, _) => pattern_binds_name(head) || pattern_binds_name(tail),
+        Pattern::Record { fields, .. } => fields.iter().any(|(_, pat, _)| pattern_binds_name(pat)),
+        Pattern::Any(_) | Pattern::Literal(..) | Pattern::EmptyList(_) => false,
     }
 }

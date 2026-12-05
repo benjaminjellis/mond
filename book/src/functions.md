@@ -20,7 +20,7 @@ So if you wanted to invoke `square` you could define a `main` function like this
   (square 10))
 ```
 
-Mond supports self-recursive functions (with tail call optimisation). So we can write a function to calculate the factorial of a number as below.
+Mond supports self-recursive functions. This example calculates a factorial by multiplying each number by the result of the recursive call. A recursive call in tail position can be optimised.
 
 ```mond
 (let factorial {n}
@@ -49,3 +49,5 @@ Use `pub let` to export a function from a module:
 ```
 
 `Mond` uses a Hindley-Milner type system, this means that all types are inferred at compile time and no type signatures are required. Because of this `Mond` doesn't actually support type signatures.
+
+Named and anonymous function bodies can contain several expressions. Mond evaluates them in order and returns the last value. A match arm or an if branch takes one expression. Use `(do ...)` to sequence expressions there.

@@ -12,15 +12,13 @@ cd hello_world
 bahn run
 ```
 
-And you should see "Hello World" printed to stdout.
+And you should see "hello world" printed to stdout.
 
 If you look in `src/main.mond`, you'll see this:
 
 ```
-(use std)
+(use std/io)
 
 (let main {}
-  (io/println "Hello, world!"))
+  (io/println "hello world"))
 ```
-
-In the next section, we'll go through the language 

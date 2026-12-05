@@ -10,5 +10,7 @@ For example we can define a function that adds two numbers
 We can reuse that function via partial application to create a new function that adds 10 to a number
 
 ```mond
-(let add_ten {x} (add_two 10 x))
+(let add_ten {} (add_two 10))
+
+(let main {} ((add_ten) 5))
 ```

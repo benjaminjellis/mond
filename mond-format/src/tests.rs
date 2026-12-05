@@ -147,42 +147,62 @@ fn if_let_in_let_binding_indents_branches_deeper() {
 
 #[test]
 fn match_inside_function() {
-    let src = r#"(let check_two {x} (match x 10 | 11 | 12 ~> (println "expected") _ ~> (println "not expected")))"#;
+    let src = r#"(let check_two {x} (match x with (| 10 11 12) -> (println "expected") _ -> (println "not expected")))"#;
     let out = fmt(src);
-    let expected = "(let check_two {x}\n  (match x\n    10 | 11 | 12 ~> (println \"expected\")\n    _ ~> (println \"not expected\")))\n";
+    let expected = "(let check_two {x}\n  (match x with\n    (| 10 11 12) -> (println \"expected\")\n    _ -> (println \"not expected\")))\n";
     assert_eq!(out, expected);
 }
 
 #[test]
 fn match_arms_on_lines() {
-    let src = "(match n 0 ~> 1 _ ~> (+ n 1))";
+    let src = "(match n with 0 -> 1 _ -> (+ n 1))";
     let out = fmt(src);
-    assert_eq!(out, "(match n\n  0 ~> 1\n  _ ~> (+ n 1))\n");
+    assert_eq!(out, "(match n with\n  0 -> 1\n  _ -> (+ n 1))\n");
+}
+
+#[test]
+fn match_two_alternatives_stay_on_the_arm_line() {
+    let src = "(match x with (| (Some n) (Other n)) if (> n 0) -> n)";
+    assert_eq!(
+        fmt(src),
+        "(match x with\n  (| (Some n) (Other n)) if (> n 0) -> n)\n"
+    );
+}
+
+#[test]
+fn match_formats_more_than_eight_targets() {
+    let targets = "a b c d e g h i j";
+    let patterns = "0 0 0 0 0 0 0 0 0";
+    let src = format!("(match {targets} with {patterns} -> 1 _ _ _ _ _ _ _ _ _ -> 0)");
+    assert_eq!(
+        fmt(&src),
+        format!("(match {targets} with\n  {patterns} -> 1\n  _ _ _ _ _ _ _ _ _ -> 0)\n")
+    );
 }
 
 #[test]
 fn match_constructor_arm() {
-    let src = "(match x None ~> 0 (Some v) ~> v)";
+    let src = "(match x with None -> 0 (Some v) -> v)";
     let out = fmt(src);
-    assert!(out.contains("~>"));
-    assert!(out.contains("None ~> 0"));
-    assert!(out.contains("(Some v) ~> v"));
+    assert!(out.contains("->"));
+    assert!(out.contains("None -> 0"));
+    assert!(out.contains("(Some v) -> v"));
 }
 
 #[test]
 fn match_guard_arm_formats_inline() {
-    let src = "(match x (Some v) if (> v 0) ~> v _ ~> 0)";
+    let src = "(match x with (Some v) if (> v 0) -> v _ -> 0)";
     let out = fmt(src);
-    let expected = "(match x\n  (Some v) if (> v 0) ~> v\n  _ ~> 0)\n";
+    let expected = "(match x with\n  (Some v) if (> v 0) -> v\n  _ -> 0)\n";
     assert_eq!(out, expected);
 }
 
 #[test]
 fn match_multi_target_keeps_targets_on_same_line() {
-    let src = "(match left right _ \"/\" ~> left \"\" _ ~> (relative right))";
+    let src = "(match left right with _ \"/\" -> left \"\" _ -> (relative right))";
     let out = fmt(src);
     assert!(
-        out.starts_with("(match left right\n"),
+        out.starts_with("(match left right with\n"),
         "expected both match targets on one line:\n{out}"
     );
 }
@@ -190,16 +210,16 @@ fn match_multi_target_keeps_targets_on_same_line() {
 #[test]
 fn malformed_match_arm_separator_does_not_drop_trailing_arms() {
     let src = r#"(pub let describe_error {error}
-  (match error
-    Eperm ~> "Operation not permitted"
-    Enoent -> "No such file or directory"
-    Esrch -> "No such process"
-    Unknown inner ~> inner))"#;
+  (match error with
+    Eperm -> "Operation not permitted"
+    Enoent => "No such file or directory"
+    Esrch "No such process"
+    Unknown inner -> inner))"#;
     let out = fmt(src);
 
     assert!(
         out.contains("No such file or directory"),
-        "expected malformed `->` arm to be preserved:\n{out}"
+        "expected malformed arm to be preserved:\n{out}"
     );
     assert!(
         out.contains("No such process"),
@@ -213,39 +233,40 @@ fn malformed_match_arm_separator_does_not_drop_trailing_arms() {
 
 #[test]
 fn nested_match_arm_body_breaks_after_arrow() {
-    let src = "(match (self) me ~> (match (spawn (f {} -> (worker me))) pid ~> (do (send pid \"ping\") (match (receive_timeout 1000) (Ok x) ~> (do (io/println \"main got reply~n\") (io/debug x)) (Error _) ~> (io/println \"timed out~n\")))))";
+    let src = "(match (self) with me -> (match (spawn (f {} -> (worker me))) with pid -> (do (send pid \"ping\") (match (receive_timeout 1000) with (Ok x) -> (do (io/println \"main got reply~n\") (io/debug x)) (Error _) -> (io/println \"timed out~n\")))))";
     let out = fmt(src);
     assert!(
-        out.contains("me ~>\n"),
+        out.contains("me ->\n"),
         "expected outer arm body to break onto next line:\n{out}"
     );
     assert!(
-        out.contains("pid ~>\n"),
+        out.contains("pid ->\n"),
         "expected inner arm body to break onto next line:\n{out}"
     );
 }
 
 #[test]
 fn let_bind_match_arm_body_aligns_with_arrow() {
-    let src = "(let new_subject_for_actor {builder} (match (:name builder) None ~> (Ok (process/new_subject)) (Some name) ~> (let? [_ (try_register_self name)] (Ok (process/named_subject name)))))";
+    let src = "(let new_subject_for_actor {builder} (match (:name builder) with None -> (Ok (process/new_subject)) (Some name) -> (let? [_ (try_register_self name)] (Ok (process/named_subject name)))))";
     let out = fmt(src);
-    let expected = "(let new_subject_for_actor {builder}\n  (match (:name builder)\n    None ~> (Ok (process/new_subject))\n    (Some name) ~> (let? [_ (try_register_self name)]\n                     (Ok (process/named_subject name)))))\n";
+    let expected = "(let new_subject_for_actor {builder}\n  (match (:name builder) with\n    None -> (Ok (process/new_subject))\n    (Some name) -> (let? [_ (try_register_self name)]\n                     (Ok (process/named_subject name)))))\n";
     assert_eq!(out, expected);
 }
 
 #[test]
 fn match_arm_wrapped_call_aligns_after_arrow() {
-    let src = "(match x _ ~> (some_really_long_function_name arg_one arg_two arg_three arg_four))";
+    let src =
+        "(match x with _ -> (some_really_long_function_name arg_one arg_two arg_three arg_four))";
     let out = format(src, 40);
-    let expected = "(match x\n  _ ~> (some_really_long_function_name\n         arg_one\n         arg_two\n         arg_three\n         arg_four))\n";
+    let expected = "(match x with\n  _ -> (some_really_long_function_name\n         arg_one\n         arg_two\n         arg_three\n         arg_four))\n";
     assert_eq!(out, expected);
 }
 
 #[test]
 fn match_in_let_binding_hangs_under_match_head() {
-    let src = "(let receive_message {self} (let [base_selector (match (:mode self) Suspended ~> (process/new_selector) Running ~> (|> (process/new_selector) (process/select_other Unexpected) (process/merge_selector (:selector self)))) selector (select_system_messages base_selector)] (process/selector_receive_forever selector)))";
+    let src = "(let receive_message {self} (let [base_selector (match (:mode self) with Suspended -> (process/new_selector) Running -> (|> (process/new_selector) (process/select_other Unexpected) (process/merge_selector (:selector self)))) selector (select_system_messages base_selector)] (process/selector_receive_forever selector)))";
     let out = fmt(src);
-    let expected = "(let receive_message {self}\n  (let [base_selector (match (:mode self)\n                        Suspended ~> (process/new_selector)\n                        Running ~> (|> (process/new_selector)\n                                       (process/select_other Unexpected)\n                                       (process/merge_selector (:selector self))))\n        selector (select_system_messages base_selector)]\n    (process/selector_receive_forever selector)))\n";
+    let expected = "(let receive_message {self}\n  (let [base_selector (match (:mode self) with\n                        Suspended -> (process/new_selector)\n                        Running -> (|> (process/new_selector)\n                                       (process/select_other Unexpected)\n                                       (process/merge_selector (:selector self))))\n        selector (select_system_messages base_selector)]\n    (process/selector_receive_forever selector)))\n";
     assert_eq!(out, expected);
 }
 
@@ -260,9 +281,9 @@ fn type_variant_inline() {
 
 #[test]
 fn type_record_inline() {
-    let src = "(type Point [(:x ~ Int) (:y ~ Int)])";
+    let src = "(type Point [:x Int :y Int])";
     let out = fmt(src);
-    assert_eq!(out, "(type Point\n  [(:x ~ Int)\n   (:y ~ Int)])\n");
+    assert_eq!(out, "(type Point\n  [:x Int\n   :y Int])\n");
 }
 
 #[test]
@@ -405,7 +426,7 @@ fn idempotent_if() {
 
 #[test]
 fn idempotent_match() {
-    let src = "(let ident {n} (match n 0 ~> 1 _ ~> (+ n 1)))";
+    let src = "(let ident {n} (match n with 0 -> 1 _ -> (+ n 1)))";
     let once = fmt(src);
     let twice = fmt(once.trim());
     assert_eq!(
@@ -416,7 +437,7 @@ fn idempotent_match() {
 
 #[test]
 fn idempotent_match_in_let_binding_value() {
-    let src = "(let receive_message {self} (let [base_selector (match (:mode self) Suspended ~> (process/new_selector) Running ~> (|> (process/new_selector) (process/select_other Unexpected) (process/merge_selector (:selector self)))) selector (select_system_messages base_selector)] (process/selector_receive_forever selector)))";
+    let src = "(let receive_message {self} (let [base_selector (match (:mode self) with Suspended -> (process/new_selector) Running -> (|> (process/new_selector) (process/select_other Unexpected) (process/merge_selector (:selector self)))) selector (select_system_messages base_selector)] (process/selector_receive_forever selector)))";
     let once = fmt(src);
     let twice = fmt(once.trim());
     assert_eq!(
@@ -486,7 +507,7 @@ fn idempotent_with_comments() {
 
 #[test]
 fn in_form_comments_are_preserved() {
-    let src = "(pub let strip_extension {path}\n  (match (extension path)\n    (Ok ext) ~>\n      ;; Since the extension string doesn't have a leading `.`\n      ;; we drop a grapheme more to remove that as well.\n      (string/drop_end path (+ (string/length ext) 1))\n    (Error _) ~> path))";
+    let src = "(pub let strip_extension {path}\n  (match (extension path) with\n    (Ok ext) ->\n      ;; Since the extension string doesn't have a leading `.`\n      ;; we drop a grapheme more to remove that as well.\n      (string/drop_end path (+ (string/length ext) 1))\n    (Error _) -> path))";
     let out = fmt(src);
     assert!(
         out.contains(";; Since the extension string doesn't have a leading `.`"),
@@ -500,7 +521,7 @@ fn in_form_comments_are_preserved() {
 
 #[test]
 fn in_form_comments_are_idempotent() {
-    let src = "(let commented {x}\n  (match x\n    1 ~>\n      ;; keep this comment\n      10\n    _ ~> 0))";
+    let src = "(let commented {x}\n  (match x with\n    1 ->\n      ;; keep this comment\n      10\n    _ -> 0))";
     let once = fmt(src);
     let twice = fmt(once.trim());
     assert_eq!(once, twice, "not idempotent with in-form comments");
@@ -520,8 +541,8 @@ fn formats_real_program() {
     (Ok (/ a b))))
 
 (type SimpleRecord [
-  (:a ~ Int)
-  (:b ~ Int)
+  :a Int
+  :b Int
 ])
 
 (let main {}
@@ -580,7 +601,7 @@ fn do_idempotent() {
 
 #[test]
 fn do_in_match_arm() {
-    let src = r#"(let iterate {list} (match list [] ~> (io/println "empty") [h | t] ~> (do (io/debug h) (iterate t))))"#;
+    let src = r#"(let iterate {list} (match list with [] -> (io/println "empty") [h | t] -> (do (io/debug h) (iterate t))))"#;
     let out = format(src, 80);
     let out2 = format(&out, 80);
     assert_eq!(out, out2, "formatter is not idempotent");
@@ -607,7 +628,7 @@ fn let_bindings_do_not_pad_short_names() {
 
 #[test]
 fn extern_type_sig_idempotent() {
-    let src = "(pub extern type ['k 'v] Map maps/map)\n(pub extern let new ~ (Unit -> (Map 'k 'v)) maps/new)";
+    let src = "(pub extern type ['k 'v] Map maps/map)\n(pub extern let new ~ ({} -> (Map 'k 'v)) maps/new)";
     let out = format(src, 100);
     assert!(!out.contains("'k\n"), "type sig is breaking badly:\n{out}");
     let out2 = format(&out, 100);
@@ -620,4 +641,14 @@ fn extern_type_sig_thin_arrow_idempotent() {
     let out = format(src, 80);
     let out2 = format(&out, 80);
     assert_eq!(out, out2, "thin-arrow formatting is not idempotent");
+}
+
+#[test]
+fn match_list_tail_and_lambda_sequence_format_idempotently() {
+    let formatted =
+        fmt("(f {xs} -> (debug xs) (match xs with [(| 0 1) | rest] -> [2 | rest] _ -> []))");
+    assert_eq!(fmt(&formatted), formatted);
+    assert!(formatted.contains("match xs with"));
+    assert!(formatted.contains("[2 | rest]"));
+    assert!(formatted.starts_with("(f {xs} ->\n  (debug xs)"));
 }

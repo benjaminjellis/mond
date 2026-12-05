@@ -834,8 +834,9 @@ pub(super) fn local_names_in_expr(
     use mondc::ast::Expr;
     match expr {
         Expr::Literal(_, _) | Expr::Variable(_, _) => Some(locals.clone()),
-        Expr::List(items, _) => items
+        Expr::List(items, tail, _) => items
             .iter()
+            .chain(tail.as_deref())
             .find_map(|item| local_names_in_expr(item, offset, locals))
             .or_else(|| Some(locals.clone())),
         Expr::LetFunc {
@@ -1104,7 +1105,7 @@ pub(super) fn signature_target_in_expr(
     use mondc::ast::Expr;
     match expr {
         Expr::Literal(_, _) | Expr::Variable(_, _) => None,
-        Expr::List(items, _) => items.iter().find_map(|item| {
+        Expr::List(items, tail, _) => items.iter().chain(tail.as_deref()).find_map(|item| {
             signature_target_in_expr(item, current_module, top_level, imports, offset, locals)
         }),
         Expr::LetFunc {
@@ -1814,8 +1815,8 @@ fn collect_expr_occurrences(
         Expr::Debug { value, .. } => {
             collect_expr_occurrences(value, context, locals, out);
         }
-        Expr::List(items, _) => {
-            for item in items {
+        Expr::List(items, tail, _) => {
+            for item in items.iter().chain(tail.as_deref()) {
                 collect_expr_occurrences(item, context, locals, out);
             }
         }
@@ -2048,8 +2049,9 @@ pub(super) fn hover_target_in_expr(
                 None
             }
         }
-        Expr::List(items, _) => items
+        Expr::List(items, tail, _) => items
             .iter()
+            .chain(tail.as_deref())
             .find_map(|item| hover_target_in_expr(item, offset, locals)),
         Expr::LetFunc {
             name, args, value, ..
@@ -2190,8 +2192,8 @@ pub(super) fn collect_local_occurrences_in_expr(
         Expr::Debug { value, .. } => {
             collect_local_occurrences_in_expr(value, locals, out);
         }
-        Expr::List(items, _) => {
-            for item in items {
+        Expr::List(items, tail, _) => {
+            for item in items.iter().chain(tail.as_deref()) {
                 collect_local_occurrences_in_expr(item, locals, out);
             }
         }

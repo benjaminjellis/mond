@@ -448,7 +448,18 @@ fn fmt_type_body(items: &[SExpr], source: &str) -> Doc {
     if items.is_empty() {
         return text("[]");
     }
-    let entries: Vec<Doc> = items.iter().map(|i| fmt(i, source)).collect();
+    let (pairs, remainder) = items.as_chunks::<2>();
+    let entries: Vec<Doc> = if remainder.is_empty()
+        && pairs.iter().all(
+            |[field, _]| matches!(field, SExpr::Atom(t) if matches!(t.kind, TokenKind::NamedField(_))),
+        ) {
+        pairs
+            .iter()
+            .map(|[field, ty]| concat_all([fmt(field, source), text(" "), fmt(ty, source)]))
+            .collect()
+    } else {
+        items.iter().map(|item| fmt(item, source)).collect()
+    };
     let inner = join(hardline(), entries);
     concat_all([text("["), align(inner), text("]")])
 }
@@ -521,6 +532,26 @@ fn fmt_fn(rest: &[SExpr], source: &str) -> Doc {
                 nest(2, concat(line(), fmt(body, source))),
                 text(")"),
             ]))
+        }
+        [args @ SExpr::Curly(..), SExpr::Atom(arrow), bodies @ ..]
+            if arrow.kind == TokenKind::ThinArrow && !bodies.is_empty() =>
+        {
+            concat_all([
+                text("(f "),
+                fmt(args, source),
+                text(" ->"),
+                nest(
+                    2,
+                    concat(
+                        hardline(),
+                        join(
+                            hardline(),
+                            bodies.iter().map(|body| fmt(body, source)).collect(),
+                        ),
+                    ),
+                ),
+                text(")"),
+            ])
         }
         _ => fmt_generic_with_head("f", rest, source),
     }
@@ -596,12 +627,12 @@ fn fmt_match(rest: &[SExpr], source: &str) -> Doc {
             if arm_body_forces_line_break(body) {
                 concat_all([
                     head_doc,
-                    text(" ~>"),
+                    text(" ->"),
                     nest(2, concat(line(), fmt(body, source))),
                 ])
             } else {
                 let body_doc = align(fmt(body, source));
-                concat_all([head_doc, text(" ~> "), body_doc])
+                concat_all([head_doc, text(" -> "), body_doc])
             }
         })
         .collect();
@@ -609,6 +640,7 @@ fn fmt_match(rest: &[SExpr], source: &str) -> Doc {
     align(concat_all([
         text("(match "),
         targets_doc,
+        text(" with"),
         nest(
             2,
             concat_all(
@@ -636,37 +668,24 @@ impl<'a> Arms<'a> {
     }
 }
 
-fn split_match_targets_and_arms<'a>(rest: &'a [SExpr]) -> SplitMatchTargetsAndArmsResult<'a> {
-    if rest.is_empty() {
-        return SplitMatchTargetsAndArmsResult(vec![], Arms(vec![]));
-    }
-
-    // Prefer multi-target parsing where possible. Fall back to single-target
-    // parsing to preserve existing support for single-target `|` patterns.
-    let max_targets = rest.len().saturating_sub(1).min(8);
-    for n_targets in (2..=max_targets).rev() {
-        let targets: Vec<&SExpr> = rest[..n_targets].iter().collect();
-        let arms_raw = &rest[n_targets..];
-        if let Some(arms) = collect_match_arms_n_targets(arms_raw, n_targets)
-            && !arms.is_empty()
-        {
-            return SplitMatchTargetsAndArmsResult(targets, arms);
-        }
-    }
-
-    let single_target_arms = match collect_match_arms(&rest[1..]) {
-        Some(arms) => arms,
-        None => Arms(vec![]),
+fn split_match_targets_and_arms(rest: &[SExpr]) -> SplitMatchTargetsAndArmsResult<'_> {
+    let empty = SplitMatchTargetsAndArmsResult(vec![], Arms(vec![]));
+    let Some(with) = rest
+        .iter()
+        .position(|item| matches!(item, SExpr::Atom(t) if t.kind == TokenKind::With))
+    else {
+        return empty;
     };
-
-    SplitMatchTargetsAndArmsResult(vec![&rest[0]], single_target_arms)
+    if with == 0 {
+        return empty;
+    }
+    match collect_match_arms_n_targets(&rest[with + 1..], with) {
+        Some(arms) => SplitMatchTargetsAndArmsResult(rest[..with].iter().collect(), arms),
+        None => empty,
+    }
 }
 
 fn collect_match_arms_n_targets<'a>(items: &'a [SExpr], n_targets: usize) -> Option<Arms<'a>> {
-    if n_targets < 2 {
-        return None;
-    }
-
     let mut arms = Vec::new();
     let mut i = 0;
 
@@ -678,7 +697,7 @@ fn collect_match_arms_n_targets<'a>(items: &'a [SExpr], n_targets: usize) -> Opt
             }
             if matches!(
                 &items[i],
-                SExpr::Atom(t) if matches!(t.kind, TokenKind::Arrow | TokenKind::ThinArrow)
+                SExpr::Atom(t) if t.kind == TokenKind::ThinArrow
             ) {
                 return None;
             }
@@ -692,10 +711,12 @@ fn collect_match_arms_n_targets<'a>(items: &'a [SExpr], n_targets: usize) -> Opt
             i += 2;
         }
 
-        if i >= items.len() || !matches!(&items[i], SExpr::Atom(t) if t.kind == TokenKind::Arrow) {
+        if i >= items.len()
+            || !matches!(&items[i], SExpr::Atom(t) if t.kind == TokenKind::ThinArrow)
+        {
             return None;
         }
-        i += 1; // skip ~>
+        i += 1; // skip ->
 
         if i >= items.len() {
             return None;
@@ -716,50 +737,6 @@ fn arm_body_forces_line_break(body: &SExpr) -> bool {
         return false;
     };
     matches!(head.kind, TokenKind::Match | TokenKind::Do)
-}
-
-/// Split a flat SExpr sequence into match arms: `(patterns, guard, body)`.
-fn collect_match_arms(items: &[SExpr]) -> Option<Arms<'_>> {
-    let mut arms = Vec::new();
-    let mut i = 0;
-    while i < items.len() {
-        let mut pat = Vec::new();
-        while i < items.len() {
-            if matches!(&items[i], SExpr::Atom(t) if t.kind == TokenKind::Arrow) {
-                break;
-            }
-            // A thin arrow (`->`) is not a valid match arm separator.
-            // Treat this as a malformed match so callers can fall back to
-            // generic formatting without dropping trailing items.
-            if matches!(&items[i], SExpr::Atom(t) if t.kind == TokenKind::ThinArrow) {
-                return None;
-            }
-            pat.push(&items[i]);
-            i += 1;
-        }
-        if i >= items.len() {
-            return None;
-        }
-        let (patterns, guard) = if pat.len() >= 2
-            && matches!(&pat[pat.len() - 2], SExpr::Atom(t) if t.kind == TokenKind::If)
-        {
-            (pat[..pat.len() - 2].to_vec(), Some(pat[pat.len() - 1]))
-        } else {
-            (pat, None)
-        };
-        i += 1; // skip `~>`
-        if i >= items.len() {
-            return None;
-        }
-        let body = &items[i];
-        i += 1;
-        if !patterns.is_empty() {
-            arms.push((patterns, guard, body));
-        } else {
-            return None;
-        }
-    }
-    Some(Arms(arms))
 }
 
 // ── use / extern (always inline) ─────────────────────────────────────────────

@@ -179,8 +179,8 @@ impl TokenCollector {
             Expr::Variable(name, span) => {
                 self.push_variable_token(source, name, span.start, span.end, locals);
             }
-            Expr::List(items, _) => {
-                for item in items {
+            Expr::List(items, tail, _) => {
+                for item in items.iter().chain(tail.as_deref()) {
                     self.collect_expr(source, item, locals);
                 }
             }
@@ -627,10 +627,10 @@ mod tests {
     #[test]
     fn tags_parameter_references_and_constructor_calls() {
         let src = "(pub let with_selctor {value selector}\n\
-                     (match value\n\
-                       (Continue payload) ~> (Continue\n\
+                     (match value with\n\
+                       (Continue payload) -> (Continue\n\
                          (ContinuePayload :state (:state payload) :selector (Some selector)))\n\
-                       (Stop _) ~> value))";
+                       (Stop _) -> value))";
         let tokens = compute_semantic_tokens_full(Path::new("src/main.mond"), src, &[])
             .expect("semantic tokens")
             .data;

@@ -6,7 +6,11 @@ pub struct Lexer<'a> {
 }
 
 fn parse_float_literal(lex: &mut logos::Lexer<TokenKind>) -> Option<f64> {
-    lex.slice().replace('_', "").parse::<f64>().ok()
+    lex.slice()
+        .replace('_', "")
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())
 }
 
 fn parse_int_literal(lex: &mut logos::Lexer<TokenKind>) -> Option<i64> {
@@ -84,8 +88,6 @@ pub enum TokenKind {
     Or,
     #[token("and")]
     And,
-    #[token("~>")]
-    Arrow,
     #[token("->")]
     ThinArrow,
     #[token("extern")]
@@ -165,7 +167,6 @@ impl TokenKind {
             TokenKind::Match => "keyword 'match'",
             TokenKind::Or => "operator 'or'",
             TokenKind::And => "operator 'and'",
-            TokenKind::Arrow => "arrow '~>'",
             TokenKind::ThinArrow => "arrow '->'",
             TokenKind::Extern => "keyword 'extern'",
             TokenKind::Use => "keyword 'use'",
@@ -326,6 +327,15 @@ mod tests {
     }
 
     #[test]
+    fn overflowing_float_is_a_lex_error() {
+        let source = format!("{}.0", "9".repeat(400));
+        let tokens = crate::lexer::Lexer::new(&source).lex();
+        assert_eq!(tokens[0].kind, Error);
+        assert_eq!(tokens[0].span, 0..source.len());
+        assert_eq!(tokens.len(), 1);
+    }
+
+    #[test]
     fn float_literal_with_underscores() {
         let source = "1_234.5_6 -10_000.25";
         let lexer = TokenKind::lexer(source);
@@ -345,21 +355,24 @@ mod tests {
             LRound,
             Match,
             Ident,
+            With,
+            LRound,
             Ident,
             Ident,
-            Arrow,
+            RRound,
+            ThinArrow,
             Ident,
             Ident,
-            Arrow,
+            ThinArrow,
             Int(0),
             RRound,
             RRound,
         ];
         let source = r#"
             (let match_example {input} 
-                (match input 
-                    Some x ~> x
-                    None ~> 0))
+                (match input with
+                    (Some x) -> x
+                    None -> 0))
         "#;
         let lexer = TokenKind::lexer(source);
         let tokens = lexer.into_iter().map(|t| t.unwrap()).collect::<Vec<_>>();
@@ -398,32 +411,17 @@ mod tests {
             LRound,
             Type,
             Ident,
-            LRound,
-            LRound,
+            LSquare,
             NamedField("field_one".to_string()),
-            Tilde,
             Ident,
-            RRound,
-            LRound,
             NamedField("field_two".to_string()),
-            Tilde,
             Ident,
-            RRound,
-            LRound,
             NamedField("field_three".to_string()),
-            Tilde,
             Ident,
-            RRound,
-            RRound,
+            RSquare,
             RRound,
         ];
-        let source = r#"
-            (type MyType (
-                (:field_one ~ String)
-                (:field_two ~ Int)
-                (:field_three ~ Bool)
-            ))
-        "#;
+        let source = "(type MyType [:field_one String :field_two Int :field_three Bool])";
         let lexer = TokenKind::lexer(source);
         let tokens = lexer.into_iter().map(|t| t.unwrap()).collect::<Vec<_>>();
 
@@ -542,10 +540,10 @@ mod tests {
 
     #[test]
     fn arrow_and_tilde_tokens() {
-        let source = "~> ~";
+        let source = "-> ~";
         let lexer = TokenKind::lexer(source);
         let tokens: Vec<_> = lexer.into_iter().map(|t| t.unwrap()).collect();
-        assert_eq!(tokens, vec![Arrow, Tilde]);
+        assert_eq!(tokens, vec![ThinArrow, Tilde]);
     }
 
     #[test]
@@ -619,11 +617,11 @@ mod tests {
                 (Some ~ 'a)))
 
             ;; custom record type
-            (type MyType (
-                (:field_one ~ String)
-                (:field_two ~ Int)
-                (:field_three ~ Bool)
-            ))
+            (type MyType [
+                :field_one String
+                :field_two Int
+                :field_three Bool
+            ])
 
             ;; custom variant types
             (type ['a 'e] Result (
@@ -642,11 +640,11 @@ mod tests {
                 final))
 
             (let match_example {input} 
-                (match input 
-                    Some x ~> x
-                    None ~> 0))
+                (match input with
+                    (Some x) -> x
+                    None -> 0))
 
-            (let rec fib {n}
+            (let fib {n}
                 (if (or (= n 0) (= n 1))
                     n
                 (+ (fib (- n 1)) (fib (- n 2)))))

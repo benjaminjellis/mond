@@ -79,11 +79,16 @@ impl Lowerer {
     }
 
     fn lower_list(&mut self, file_id: usize, items: &[SExpr], span: Range<usize>) -> Option<Expr> {
+        let (items, tail) = self.split_list_tail(file_id, items, span.clone())?;
         let lowered_items = items
             .iter()
             .map(|item| self.lower_expr(file_id, item))
             .collect::<Option<Vec<_>>>()?;
-        Some(Expr::List(lowered_items, span))
+        let tail = match tail {
+            Some(tail) => Some(Box::new(self.lower_expr(file_id, tail)?)),
+            None => None,
+        };
+        Some(Expr::List(lowered_items, tail, span))
     }
 
     pub fn lower_expr(&mut self, file_id: usize, sexpr: &SExpr) -> Option<Expr> {

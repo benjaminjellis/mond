@@ -5,15 +5,18 @@
 e.g. `Result` and `Option`
 
 ```mond
+(use std/io)
+(use std/string)
+
 (type ['a] Option
   [None
    (Some ~ 'a)])
 
 
 (let greet {name}
-  (match name
-    None     ~> (io/println "Hello, stranger!")
-    (Some n) ~> (io/println (string/append "Hello, " n))))
+  (match name with
+    None     -> (io/println "Hello, stranger!")
+    (Some n) -> (io/println (string/append "Hello, " n))))
 ```
 
 Sum types have two components:
@@ -30,30 +33,30 @@ Constructors can also take multiple positional payload values:
    (IpV6 ~ Int Int Int Int Int Int Int Int)])
 
 (let octet_sum {ip}
-  (match ip
-    (IpV4 a b c d) ~> (+ (+ a b) (+ c d))
-    (IpV6 _ _ _ _ _ _ _ _) ~> 0))
+  (match ip with
+    (IpV4 a b c d) -> (+ (+ a b) (+ c d))
+    (IpV6 _ _ _ _ _ _ _ _) -> 0))
 ```
 
 ## Product / Record Types
 ```mond
 (type Point
-  [(:x ~ Int)
-   (:y ~ Int)])
+  [:x Int
+   :y Int])
 
 (let origin {} (Point :x 0 :y 0))
 
 (let x_coord {p} (:x p))
 ```
 
-Record types have fields which, by convention, are `snake_case` identifiers. Each is prefixed with `:`. You can access a field with `(:field record)`. `~` is again used to specify what type each field is. Just like sum/variant types, you can use a polymorphic type like `'a`.
+Record types have fields which, by convention, are `snake_case` identifiers. Each is prefixed with `:`. You can access a field with `(:field record)`. In a record declaration, each field name is followed by its type. Use parentheses around a type application, as in `:values (List Int)`. Just like sum/variant types, you can use a polymorphic type like `'a`.
 You can also destructure records in `match` using named field patterns (for example `(Person :age age)`).
 
 e.g.
 ```mond
 (type ['a] Point
-  [(:x ~ 'a)
-   (:y ~ 'a)])
+  [:x 'a
+   :y 'a])
 ```
 By convention all type names are `PascalCase` identifiers.
 
@@ -61,23 +64,24 @@ By convention all type names are `PascalCase` identifiers.
 `Mond` allows for easy updating of record with the keyword `with`.
 
 ```mond
+(type Point [:x Int :y Int])
+
 (let update_x {point new_x}
-  (with point
-    :x new_x))
+  (with point :x new_x))
 
 (let main {}
   (let [my_point (Point :x 10 :y 12)]
-    (io/debug my_point)
+    (debug my_point)
     (let [updated_point (update_x my_point 50)]
-      (io/debug updated_point))))
+      (debug updated_point))))
 ```
 
 ### Field Constraints
 When multiple records share a field label (for example both have `:selector`), `Mond` now infers a field constraint instead of committing to one record too early.
 
 ```mond
-(type ContinuePayload [(:selector ~ Int)])
-(type Initialised [(:selector ~ Int)])
+(type ContinuePayload [:selector Int])
+(type Initialised [:selector Int])
 
 (let read_selector {x} (:selector x))
 ```

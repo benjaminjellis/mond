@@ -838,7 +838,7 @@ impl TypeChecker {
                 Ok((HashMap::new(), ty, preds))
             }
 
-            Expr::List(items, _) => {
+            Expr::List(items, tail, _) => {
                 let elem_ty = self.fresh();
                 let mut subst = HashMap::new();
                 let mut preds = vec![];
@@ -853,6 +853,16 @@ impl TypeChecker {
                     preds.extend(item_preds);
                     preds = apply_subst_preds(&s_unify, &preds);
                     subst = compose_subst(&compose_subst(&s_unify, &s), &subst);
+                }
+                if let Some(tail) = tail {
+                    let (s, tail_ty, tail_preds) =
+                        self.infer(&apply_subst_env(&subst, env), tail)?;
+                    subst = compose_subst(&s, &subst);
+                    preds.extend(tail_preds);
+                    let expected = Type::array(apply_subst(&subst, &elem_ty));
+                    let s = unify(&expected, &apply_subst(&subst, &tail_ty))
+                        .map_err(|err| mismatch_with_span(err, tail.span()))?;
+                    subst = compose_subst(&s, &subst);
                 }
                 let ty = Type::array(apply_subst(&subst, &elem_ty));
                 self.record_expr_type(expr.span(), ty.clone());
@@ -1167,7 +1177,7 @@ impl TypeChecker {
 
                     // Apply accumulated pattern substitution before inferring the body,
                     // so pattern-bound variables have their concrete types visible.
-                    // Without this, `val` in `(Some val) ~> body` would be Var(?n)
+                    // Without this, `val` in `(Some val) -> body` would be Var(?n)
                     // rather than the type inferred from the match target.
                     let body_env = apply_subst_env(&subst, &pat_env);
                     let guard_preds = if let Some(guard) = &arm.guard {

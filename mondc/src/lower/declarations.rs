@@ -58,7 +58,7 @@ impl Lowerer {
                         .with_notes(vec![
                             "example variant: (type ExitReason [Normal Killed (Abnormal ~ Dynamic)])"
                                 .into(),
-                            "example record:  (type ExitMessage [(:pid ~ Pid) (:reason ~ ExitReason)])"
+                            "example record:  (type ExitMessage [:pid Pid :reason ExitReason])"
                                 .into(),
                         ]),
                 );
@@ -69,77 +69,62 @@ impl Lowerer {
         // Determine if we are building a Record or a Variant based on the first body item.
         let is_record = matches!(
             body_items.first(),
-            Some(SExpr::Round(field_items, _))
-                if matches!(field_items.first(), Some(SExpr::Atom(t)) if matches!(t.kind, TokenKind::NamedField(_)))
+            Some(SExpr::Atom(t)) if matches!(t.kind, TokenKind::NamedField(_))
         );
 
         if is_record {
-            // --- Lowering as a Record (Product Type) ---
             let mut fields = Vec::new();
             let mut seen_fields: HashMap<String, Range<usize>> = HashMap::new();
-            for item in body_items {
-                let SExpr::Round(field_items, field_span) = item else {
+            for pair in body_items.chunks(2) {
+                let SExpr::Atom(Token {
+                    kind: TokenKind::NamedField(field_name),
+                    span: name_span,
+                }) = &pair[0]
+                else {
                     self.error(
                         Diagnostic::error()
-                            .with_message("each record field must be wrapped in parentheses")
+                            .with_message("expected a record field name")
                             .with_labels(vec![
-                                Label::primary(file_id, item.span())
-                                    .with_message("expected `(:field ~ Type)`"),
-                            ])
-                            .with_notes(vec!["example: `(:x ~ Int)`".into()]),
+                                Label::primary(file_id, pair[0].span())
+                                    .with_message("expected a field name starting with `:`"),
+                            ]),
                     );
                     return None;
                 };
-                let Some(SExpr::Atom(name_token)) = field_items.first() else {
-                    self.error(
-                        Diagnostic::error()
-                            .with_message("expected field name as first item in field spec")
-                            .with_labels(vec![Label::primary(file_id, field_span.clone())])
-                            .with_notes(vec!["field names must start with `:`, e.g. `:x`".into()]),
-                    );
-                    return None;
+                let field_type = match pair.get(1) {
+                    Some(SExpr::Atom(Token {
+                        kind: TokenKind::NamedField(_) | TokenKind::Tilde | TokenKind::ThinArrow,
+                        span,
+                    })) => Err(span.clone()),
+                    Some(expr) => Ok(expr),
+                    None => Err(name_span.clone()),
                 };
-                let TokenKind::NamedField(field_name) = &name_token.kind else {
-                    self.error(
-                        Diagnostic::error()
-                            .with_message("field name must start with `:`")
-                            .with_labels(vec![
-                                Label::primary(file_id, name_token.span.clone())
-                                    .with_message("expected `:field_name`"),
-                            ])
-                            .with_notes(vec!["example: `(:x ~ Int)`".into()]),
-                    );
-                    return None;
+                let field_type = match field_type {
+                    Ok(expr) => expr,
+                    Err(span) => {
+                        self.error(
+                            Diagnostic::error()
+                                .with_message(format!("expected a type after `:{field_name}`"))
+                                .with_labels(vec![Label::primary(file_id, span)])
+                                .with_notes(vec!["example: `[:x Int :y Int]`".into()]),
+                        );
+                        return None;
+                    }
                 };
-                let Some(SExpr::Atom(tilde_token)) = field_items.get(1) else {
-                    self.error(
-                        Diagnostic::error()
-                            .with_message("expected `~` after field name")
-                            .with_labels(vec![Label::primary(file_id, field_span.clone())])
-                            .with_notes(vec!["example: `(:x ~ Int)`".into()]),
-                    );
-                    return None;
-                };
-                if !matches!(tilde_token.kind, TokenKind::Tilde) {
-                    self.error(
-                        Diagnostic::error()
-                            .with_message("expected `~` after field name")
-                            .with_labels(vec![Label::primary(file_id, tilde_token.span.clone())]),
-                    );
-                    return None;
-                }
-                let type_usage =
-                    self.lower_type_usage_atoms(file_id, &field_items[2..], field_span.clone())?;
-                if let Some(first_span) =
-                    seen_fields.insert(field_name.clone(), name_token.span.clone())
+                let type_usage = self.lower_type_usage_atoms(
+                    file_id,
+                    std::slice::from_ref(field_type),
+                    field_type.span(),
+                )?;
+                if let Some(first_span) = seen_fields.insert(field_name.clone(), name_span.clone())
                 {
                     self.error(
                         Diagnostic::error()
                             .with_message(format!("duplicate record field `:{field_name}`"))
                             .with_labels(vec![
-                                Label::primary(file_id, name_token.span.clone()).with_message(
-                                    format!("`:{field_name}` is declared again here"),
-                                ),
+                                Label::primary(file_id, name_span.clone()).with_message(format!(
+                                    "`:{field_name}` is declared again here"
+                                )),
                                 Label::secondary(file_id, first_span)
                                     .with_message("first declared here"),
                             ]),

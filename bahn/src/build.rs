@@ -1555,8 +1555,8 @@ mod tests {
             project_dir.join("src").join("data.mond"),
             r#"(use std/result [Result])
 
-(type Point [(:x ~ Int) (:y ~ Int)])
-(type Payload [(:points ~ (List Point))])
+(type Point [:x Int :y Int])
+(type Payload [:points (List Point)])
 
 (pub let ok_value {} (Ok 7))
 (pub let point {} (Point :x 10 :y 12))
@@ -1571,8 +1571,8 @@ mod tests {
             r#"(use std/unknown [Unknown])
 (use data)
 
-(extern let foreign_list ~ (Unit -> Unknown) mond_io_fixture/foreign_list)
-(extern let foreign_map ~ (Unit -> Unknown) mond_io_fixture/foreign_map)
+(extern let foreign_list ~ ({} -> Unknown) mond_io_fixture/foreign_list)
+(extern let foreign_map ~ ({} -> Unknown) mond_io_fixture/foreign_map)
 
 (let main {}
   (debug "hello	world")

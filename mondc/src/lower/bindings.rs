@@ -43,13 +43,41 @@ impl Lowerer {
         }
     }
 
+    fn lower_parameters(
+        &mut self,
+        file_id: usize,
+        params: &[SExpr],
+    ) -> Option<(Vec<String>, Vec<Range<usize>>)> {
+        let mut names = Vec::with_capacity(params.len());
+        let mut spans = Vec::with_capacity(params.len());
+        for param in params {
+            if let SExpr::Atom(token) = param {
+                if self.reject_reserved_argument_name(file_id, token) {
+                    return None;
+                }
+                if token.kind == TokenKind::Ident {
+                    names.push(self.source_at(file_id, token.span.clone()).to_string());
+                    spans.push(token.span.clone());
+                    continue;
+                }
+            }
+            self.error(
+                Diagnostic::error()
+                    .with_message("expected an identifier in the argument list")
+                    .with_labels(vec![Label::primary(file_id, param.span())]),
+            );
+            return None;
+        }
+        Some((names, spans))
+    }
+
     pub(super) fn lower_lambda(
         &mut self,
         file_id: usize,
         items: &[SExpr],
         span: Range<usize>,
     ) -> Option<Expr> {
-        if items.len() != 4 {
+        if items.len() < 4 {
             self.error(
                 Diagnostic::error()
                     .with_message("invalid anonymous function syntax")
@@ -60,21 +88,7 @@ impl Lowerer {
         }
 
         let (args, arg_spans): (Vec<_>, Vec<_>) = match &items[1] {
-            SExpr::Curly(params, _) => {
-                let mut args = Vec::new();
-                let mut arg_spans = Vec::new();
-                for param in params {
-                    let SExpr::Atom(token) = param else {
-                        continue;
-                    };
-                    if self.reject_reserved_argument_name(file_id, token) {
-                        return None;
-                    }
-                    args.push(self.source_at(file_id, token.span.clone()).to_string());
-                    arg_spans.push(token.span.clone());
-                }
-                (args, arg_spans)
-            }
+            SExpr::Curly(params, _) => self.lower_parameters(file_id, params)?,
             _ => {
                 self.error(
                     Diagnostic::error()
@@ -105,7 +119,10 @@ impl Lowerer {
             return None;
         }
 
-        let body = self.lower_expr(file_id, &items[3])?;
+        if self.reject_ambiguous_constructor_sequence(file_id, &items[3..]) {
+            return None;
+        }
+        let body = self.lower_do(file_id, &items[2..], span.clone())?;
         Some(Expr::Lambda {
             args,
             arg_spans,
@@ -170,9 +187,9 @@ impl Lowerer {
         let body = self.lower_expr(file_id, &items[2])?;
 
         // Desugar right-to-left into nested Result matches:
-        // (match expr
-        //   (Ok name) ~> inner
-        //   (Error e) ~> (Error e))
+        // (match expr with
+        //   (Ok name) -> inner
+        //   (Error e) -> (Error e))
         let mut pairs: Vec<(String, Range<usize>, Expr)> = Vec::new();
         for chunk in bindings.chunks(2) {
             let (name, name_span) = match &chunk[0] {
@@ -250,7 +267,7 @@ impl Lowerer {
         // if-let form:
         //   (if let [<pattern> <value>] <then> <else>)
         // Desugars to:
-        //   (match <value> <pattern> ~> <then> _ ~> <else>)
+        //   (match <value> with <pattern> -> <then> _ -> <else>)
         let is_if_let = matches!(
             items.get(1),
             Some(SExpr::Atom(t)) if matches!(t.kind, TokenKind::Let)
@@ -559,20 +576,8 @@ impl Lowerer {
 
                 // STRICT ENFORCEMENT: The next item MUST be Curly brackets {}
                 let (args, arg_spans) = if let Some(SExpr::Curly(params, _)) = items.get(cursor) {
-                    let mut arg_names = Vec::new();
-
-                    let mut arg_spans = Vec::new();
-                    for p in params {
-                        if let SExpr::Atom(t) = p {
-                            if self.reject_reserved_argument_name(file_id, t) {
-                                return None;
-                            }
-                            arg_names.push(self.source_at(file_id, t.span.clone()).to_string());
-                            arg_spans.push(t.span.clone());
-                        }
-                    }
                     cursor += 1;
-                    (arg_names, arg_spans)
+                    self.lower_parameters(file_id, params)?
                 } else {
                     // This catches (let x 42 ...) and rejects it.
                     self.error(

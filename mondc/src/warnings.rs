@@ -402,8 +402,8 @@ fn collect_match_redundancy_diagnostics_expr(
 
     match expr {
         Expr::Literal(_, _) | Expr::Variable(_, _) => {}
-        Expr::List(items, _) => {
-            for item in items {
+        Expr::List(items, tail, _) => {
+            for item in items.iter().chain(tail.as_deref()) {
                 collect_match_redundancy_diagnostics_expr(
                     item,
                     file_id,
@@ -666,8 +666,8 @@ fn collect_top_level_refs(
                 out.insert(name.clone());
             }
         }
-        Expr::List(items, _) => {
-            for item in items {
+        Expr::List(items, tail, _) => {
+            for item in items.iter().chain(tail.as_deref()) {
                 collect_top_level_refs(item, top_level, locals, out);
             }
         }
@@ -753,9 +753,9 @@ fn collect_unused_local_spans(
     match expr {
         Expr::Literal(_, _) => HashSet::new(),
         Expr::Variable(name, _) => HashSet::from([name.clone()]),
-        Expr::List(items, _) => {
+        Expr::List(items, tail, _) => {
             let mut free = HashSet::new();
-            for item in items {
+            for item in items.iter().chain(tail.as_deref()) {
                 free.extend(collect_unused_local_spans(item, out));
             }
             free
@@ -893,8 +893,8 @@ fn collect_hardcoded_erlang_module_name_literals(
             out.push((value.clone(), span.clone()));
         }
         Expr::Literal(_, _) | Expr::Variable(_, _) => {}
-        Expr::List(items, _) => {
-            for item in items {
+        Expr::List(items, tail, _) => {
+            for item in items.iter().chain(tail.as_deref()) {
                 collect_hardcoded_erlang_module_name_literals(item, out);
             }
         }
@@ -966,8 +966,8 @@ fn collect_unqualified_free_vars(
                 out.insert(name.clone());
             }
         }
-        Expr::List(items, _) => {
-            for item in items {
+        Expr::List(items, tail, _) => {
+            for item in items.iter().chain(tail.as_deref()) {
                 collect_unqualified_free_vars(item, locals, out);
             }
         }
@@ -1094,8 +1094,8 @@ fn collect_qualified_module_refs(expr: &ast::Expr, out: &mut HashSet<String>) {
                 out.insert(module.to_string());
             }
         }
-        Expr::List(items, _) => {
-            for item in items {
+        Expr::List(items, tail, _) => {
+            for item in items.iter().chain(tail.as_deref()) {
                 collect_qualified_module_refs(item, out);
             }
         }
@@ -1436,8 +1436,8 @@ fn collect_expr_type_decl_refs(
                 used_value_names.insert(name.clone());
             }
         }
-        Expr::List(items, _) => {
-            for item in items {
+        Expr::List(items, tail, _) => {
+            for item in items.iter().chain(tail.as_deref()) {
                 collect_expr_type_decl_refs(item, locals, used_value_names, used_record_type_names);
             }
         }

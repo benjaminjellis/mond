@@ -56,6 +56,33 @@ impl Lowerer {
         &file.source()[span]
     }
 
+    pub(super) fn split_list_tail<'a>(
+        &mut self,
+        file_id: usize,
+        items: &'a [SExpr],
+        span: Range<usize>,
+    ) -> Option<(&'a [SExpr], Option<&'a SExpr>)> {
+        let Some(pipe) = items
+            .iter()
+            .position(|item| self.is_pipe_separator(file_id, item))
+        else {
+            return Some((items, None));
+        };
+        if pipe == 0 || pipe + 2 != items.len() || self.is_pipe_separator(file_id, &items[pipe + 1])
+        {
+            self.error(
+                Diagnostic::error()
+                    .with_message("invalid list tail syntax")
+                    .with_labels(vec![Label::primary(file_id, span)])
+                    .with_notes(vec![
+                        "use `[head ... | tail]` with one tail after `|`".into(),
+                    ]),
+            );
+            return None;
+        }
+        Some((&items[..pipe], Some(&items[pipe + 1])))
+    }
+
     pub(super) fn reject_ambiguous_constructor_sequence(
         &mut self,
         file_id: usize,

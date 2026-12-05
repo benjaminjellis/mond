@@ -22,6 +22,9 @@ The syntax is:
 Example:
 
 ```mond
+(use std/option [Option])
+(use std/process)
+
 (let selector_or_default {initialised subject}
   (if let [(Some selector) (:selector initialised)]
     selector
@@ -37,7 +40,7 @@ Example:
 
 ;; equivalent to
 
-(match maybe
-  (Some x) ~> x
-  _ ~> 0)
+(match maybe with
+  (Some x) -> x
+  _ -> 0)
 ```

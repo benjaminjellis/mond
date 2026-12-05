@@ -363,9 +363,9 @@ fn call_mismatch_mentions_inferred_callee_type() {
             (type ['a 'e] Result [(Ok ~ 'a) (Error ~ 'e)])
             (extern let println ~ (String -> Unit) io/format)
             (let match_and_print {val}
-              (match val
-                (Ok x) ~> (println x)
-                (Error err) ~> (println err)))
+              (match val with
+                (Ok x) -> (println x)
+                (Error err) -> (println err)))
             (let main {}
               (let [good (Ok "hello")
                     bad  (Error ())]
@@ -413,9 +413,9 @@ fn match_on_function_value_has_helpful_hint_and_points_to_scrutinee() {
             (let read_directory {path} (Ok [path]))
             (let main {}
               (let [files read_directory]
-                (match files
-                  (Ok xs) ~> xs
-                  (Error err) ~> [])))
+                (match files with
+                  (Ok xs) -> xs
+                  (Error err) -> [])))
         "#;
     let tokens = crate::lexer::Lexer::new(src).lex();
     let mut lowerer = crate::lower::Lowerer::new();
@@ -469,7 +469,7 @@ fn match_on_function_value_has_helpful_hint_and_points_to_scrutinee() {
             )
         })
         .expect("missing primary label");
-    let match_start = src.find("(match files").expect("match target start");
+    let match_start = src.find("(match files with").expect("match target start");
     let expected_start = match_start + "(match ".len();
     let expected_end = expected_start + "files".len();
     assert_eq!(
@@ -512,9 +512,9 @@ fn infer_match_option() {
     let src = r#"
             (type ['a] Option [None (Some ~ 'a)])
             (let safe_add {opt n}
-              (match opt
-                None ~> 0
-                (Some x) ~> (+ x n)))
+              (match opt with
+                None -> 0
+                (Some x) -> (+ x n)))
             (let main {} (safe_add (Some 5) 3))
         "#;
     let ty = check(src).unwrap();
@@ -540,9 +540,9 @@ fn infer_match_multi_payload_variant_constructor() {
               [(IpV4 ~ Int Int Int Int)
                (IpV6 ~ Int Int Int Int Int Int Int Int)])
             (let octet_sum {ip}
-              (match ip
-                (IpV4 a b c d) ~> (+ (+ a b) (+ c d))
-                (IpV6 _ _ _ _ _ _ _ _) ~> 0))
+              (match ip with
+                (IpV4 a b c d) -> (+ (+ a b) (+ c d))
+                (IpV6 _ _ _ _ _ _ _ _) -> 0))
             (let main {} (octet_sum (IpV4 1 2 3 4)))
         "#;
     let ty = check(src).unwrap();
@@ -552,7 +552,7 @@ fn infer_match_multi_payload_variant_constructor() {
 #[test]
 fn infer_constructor_with_unparenthesized_applied_payload_type() {
     let src = r#"
-            (type ['s 'm] ContinuePayload [(:state ~ 's) (:select ~ 'm)])
+            (type ['s 'm] ContinuePayload [:state 's :select 'm])
             (type ['s 'm] Next [(Continue ~ ContinuePayload 's 'm) (Stop ~ Int)])
             (let main {} (Continue (ContinuePayload :state 1 :select 2)))
         "#;
@@ -567,9 +567,9 @@ fn reject_multi_payload_variant_constructor_wrong_arity() {
               [(IpV4 ~ Int Int Int Int)
                (IpV6 ~ Int Int Int Int Int Int Int Int)])
             (let main {}
-              (match (IpV4 127 0 0)
-                (IpV4 _ _ _ _) ~> 1
-                (IpV6 _ _ _ _ _ _ _ _) ~> 0))
+              (match (IpV4 127 0 0) with
+                (IpV4 _ _ _ _) -> 1
+                (IpV6 _ _ _ _ _ _ _ _) -> 0))
         "#;
     assert!(check(src).is_err(), "expected arity mismatch error");
 }
@@ -577,12 +577,12 @@ fn reject_multi_payload_variant_constructor_wrong_arity() {
 #[test]
 fn reject_partial_constructor_pattern_for_multi_payload_constructor() {
     let src = r#"
-            (type ['s 'm] ContinuePayload [(:state ~ 's) (:select ~ 'm)])
+            (type ['s 'm] ContinuePayload [:state 's :select 'm])
             (type ['s 'm] Next [(Continue ~ ContinuePayload 's 'm String) (Stop ~ Int)])
             (let rewrite {value}
-              (match value
-                (Continue payload) ~> value
-                (Stop _) ~> value))
+              (match value with
+                (Continue payload) -> value
+                (Stop _) -> value))
         "#;
     let result = check(src);
     assert!(
@@ -602,12 +602,12 @@ fn reject_partial_constructor_pattern_for_multi_payload_constructor() {
 #[test]
 fn constructor_pattern_arity_diagnostic_is_explicit() {
     let src = r#"
-            (type ['s 'm] ContinuePayload [(:state ~ 's) (:select ~ 'm)])
+            (type ['s 'm] ContinuePayload [:state 's :select 'm])
             (type ['s 'm] Next [(Continue ~ ContinuePayload 's 'm String) (Stop ~ Int)])
             (let rewrite {value}
-              (match value
-                (Continue payload) ~> value
-                (Stop _) ~> value))
+              (match value with
+                (Continue payload) -> value
+                (Stop _) -> value))
         "#;
     let tokens = crate::lexer::Lexer::new(src).lex();
     let mut lowerer = crate::lower::Lowerer::new();
@@ -652,7 +652,7 @@ fn reject_multi_payload_variant_constructor_wrong_arg_type() {
 #[test]
 fn infer_record_construction() {
     let src = r#"
-            (type Point [(:x ~ Int) (:y ~ Int)])
+            (type Point [:x Int :y Int])
             (let main {} (Point :x 0 :y 0))
         "#;
     let ty = check(src).unwrap();
@@ -662,7 +662,7 @@ fn infer_record_construction() {
 #[test]
 fn infer_record_construction_accepts_out_of_order_named_fields() {
     let src = r#"
-            (type Point [(:x ~ Int) (:y ~ Int)])
+            (type Point [:x Int :y Int])
             (let main {} (Point :y 0 :x 0))
         "#;
     let ty = check(src).unwrap();
@@ -672,7 +672,7 @@ fn infer_record_construction_accepts_out_of_order_named_fields() {
 #[test]
 fn infer_record_construction_rejects_missing_fields() {
     let src = r#"
-            (type Point [(:x ~ Int) (:y ~ Int)])
+            (type Point [:x Int :y Int])
             (let main {} (Point :x 0))
         "#;
     let result = check(src);
@@ -693,7 +693,7 @@ fn infer_record_construction_rejects_missing_fields() {
 #[test]
 fn missing_record_fields_diagnostic_highlights_constructor_expression() {
     let src = r#"
-            (type Point [(:x ~ Int) (:y ~ Int)])
+            (type Point [:x Int :y Int])
             (let main {} (let [x 1] (Point :x 0)))
         "#;
     let tokens = crate::lexer::Lexer::new(src).lex();
@@ -726,7 +726,7 @@ fn missing_record_fields_diagnostic_highlights_constructor_expression() {
 #[test]
 fn infer_record_construction_rejects_duplicate_fields() {
     let src = r#"
-            (type Point [(:x ~ Int) (:y ~ Int)])
+            (type Point [:x Int :y Int])
             (let main {} (Point :x 0 :x 1 :y 2))
         "#;
     let result = check(src);
@@ -746,7 +746,7 @@ fn infer_record_construction_rejects_duplicate_fields() {
 #[test]
 fn infer_record_construction_rejects_unknown_field() {
     let src = r#"
-            (type Point [(:x ~ Int) (:y ~ Int)])
+            (type Point [:x Int :y Int])
             (let main {} (Point :x 0 :z 1))
         "#;
     let result = check(src);
@@ -759,7 +759,7 @@ fn infer_record_construction_rejects_unknown_field() {
 #[test]
 fn infer_record_update() {
     let src = r#"
-            (type Point [(:x ~ Int) (:y ~ Int)])
+            (type Point [:x Int :y Int])
             (let main {} (with (Point :x 0 :y 1) :x 10))
         "#;
     let ty = check(src).unwrap();
@@ -769,7 +769,7 @@ fn infer_record_update() {
 #[test]
 fn infer_record_update_can_change_generic_field_type() {
     let src = r#"
-            (type ['s 'r] Initialised [(:state ~ 's) (:return ~ 'r)])
+            (type ['s 'r] Initialised [:state 's :return 'r])
             (let initialised {state} (Initialised :state state :return ()))
             (let returning {result initialised} (with initialised :return result))
             (let main {} (returning 1 (initialised True)))
@@ -784,7 +784,7 @@ fn infer_record_update_can_change_generic_field_type() {
 #[test]
 fn infer_record_update_rejects_unknown_field() {
     let src = r#"
-            (type Point [(:x ~ Int) (:y ~ Int)])
+            (type Point [:x Int :y Int])
             (let main {} (with (Point :x 0 :y 1) :z 10))
         "#;
     let result = check(src);
@@ -797,7 +797,7 @@ fn infer_record_update_rejects_unknown_field() {
 #[test]
 fn infer_record_update_rejects_duplicate_fields() {
     let src = r#"
-            (type Point [(:x ~ Int) (:y ~ Int)])
+            (type Point [:x Int :y Int])
             (let main {} (with (Point :x 0 :y 1) :x 10 :x 20))
         "#;
     let result = check(src);
@@ -813,7 +813,7 @@ fn infer_record_update_rejects_duplicate_fields() {
 #[test]
 fn infer_generic_record_construction() {
     let src = r#"
-            (type ['t] Box [(:value ~ 't)])
+            (type ['t] Box [:value 't])
             (let main {} (Box :value 42))
         "#;
     let ty = check(src).unwrap();
@@ -823,7 +823,7 @@ fn infer_generic_record_construction() {
 #[test]
 fn infer_record_construction_field_type_error() {
     let src = r#"
-            (type Point [(:x ~ Int) (:y ~ Int)])
+            (type Point [:x Int :y Int])
             (let main {} (Point :x True :y 0))
         "#;
     assert!(
@@ -835,7 +835,7 @@ fn infer_record_construction_field_type_error() {
 #[test]
 fn infer_record_function_field_and_call() {
     let src = r#"
-            (type FnBox [(:run ~ (Int -> String))])
+            (type FnBox [:run (Int -> String)])
             (let main {} ((:run (FnBox :run (f {n} -> "ok"))) 1))
         "#;
     let ty = check(src).unwrap();
@@ -957,7 +957,7 @@ fn instantiate_freshens_scheme_predicates_with_type_vars() {
 #[test]
 fn top_level_field_access_binding_discharges_concrete_hasfield_predicate() {
     let src = r#"
-            (type Point [(:x ~ Int) (:y ~ Int)])
+            (type Point [:x Int :y Int])
             (let get_x {p} (:x p))
         "#;
     let env = check_and_env(src).unwrap();
@@ -978,7 +978,7 @@ fn top_level_field_access_binding_discharges_concrete_hasfield_predicate() {
 #[test]
 fn top_level_record_update_binding_discharges_concrete_hasfield_predicate() {
     let src = r#"
-            (type ['s 'r] Initialised [(:state ~ 's) (:return ~ 'r)])
+            (type ['s 'r] Initialised [:state 's :return 'r])
             (let returning {result initialised} (with initialised :return result))
         "#;
     let env = check_and_env(src).unwrap();
@@ -995,8 +995,8 @@ fn top_level_record_update_binding_discharges_concrete_hasfield_predicate() {
 #[test]
 fn top_level_field_access_binding_retains_polymorphic_hasfield_predicate() {
     let src = r#"
-            (type ContinuePayload [(:selector ~ Int)])
-            (type Initialised [(:selector ~ Bool)])
+            (type ContinuePayload [:selector Int])
+            (type Initialised [:selector Bool])
             (let read_selector {x} (:selector x))
         "#;
     let env = check_and_env(src).unwrap();
@@ -1043,7 +1043,7 @@ fn call_solves_imported_hasfield_constraint() {
     );
 
     let src = r#"
-            (type ContinuePayload [(:state ~ Int)])
+            (type ContinuePayload [:state Int])
             (let main {} (get_state (ContinuePayload :state 1)))
         "#;
     let ty = check_with_env(src, extra_env).unwrap();
@@ -1072,7 +1072,7 @@ fn call_reports_unsatisfied_hasfield_constraint() {
     );
 
     let src = r#"
-            (type ContinuePayload [(:state ~ Int)])
+            (type ContinuePayload [:state Int])
             (let main {} (get_selector (ContinuePayload :state 1)))
         "#;
     let err = check_with_env(src, extra_env).expect_err("expected unsatisfied HasField");
@@ -1108,7 +1108,7 @@ fn call_unsatisfied_hasfield_diagnostic_tracks_origin_and_receiver_type() {
     );
 
     let src = r#"
-            (type ContinuePayload [(:state ~ Int)])
+            (type ContinuePayload [:state Int])
             (let main {} (get_selector (ContinuePayload :state 1)))
         "#;
     let err = check_with_env(src, extra_env).expect_err("expected unsatisfied HasField");
@@ -1148,7 +1148,7 @@ fn unbound_qualified_constructor_diagnostic_includes_hint() {
 #[test]
 fn infer_field_access() {
     let src = r#"
-            (type Point [(:x ~ Int) (:y ~ Int)])
+            (type Point [:x Int :y Int])
             (let get_x {p} (:x p))
             (let main {} (get_x (Point :x 5 :y 10)))
         "#;
@@ -1159,7 +1159,7 @@ fn infer_field_access() {
 #[test]
 fn infer_field_access_generic_record() {
     let src = r#"
-            (type ['t] Box [(:value ~ 't)])
+            (type ['t] Box [:value 't])
             (let get_val {b} (:value b))
             (let main {} (get_val (Box :value 42)))
         "#;
@@ -1170,8 +1170,8 @@ fn infer_field_access_generic_record() {
 #[test]
 fn infer_field_access_is_disambiguated_by_callsite_record_type() {
     let src = r#"
-            (type ContinuePayload [(:selector ~ Int)])
-            (type Initialised [(:selector ~ Bool)])
+            (type ContinuePayload [:selector Int])
+            (type Initialised [:selector Bool])
             (let read_selector {x} (:selector x))
             (let main {} (read_selector (ContinuePayload :selector 1)))
         "#;
@@ -1217,7 +1217,7 @@ fn infer_recursive_fib() {
 #[test]
 fn field_access_wrong_type() {
     let src = r#"
-            (type Point [(:x ~ Int) (:y ~ Int)])
+            (type Point [:x Int :y Int])
             (let test {} (:x 42))
         "#;
     let result = check(src);
@@ -1326,9 +1326,9 @@ fn infer_wildcard_pattern() {
     let src = r#"
             (type ['a] Option [None (Some ~ 'a)])
             (let is_some {opt}
-              (match opt
-                None ~> False
-                _ ~> True))
+              (match opt with
+                None -> False
+                _ -> True))
             (let main {} (is_some (Some 1)))
         "#;
     let ty = check(src).unwrap();
@@ -1338,7 +1338,7 @@ fn infer_wildcard_pattern() {
 #[test]
 fn infer_literal_pattern_in_match() {
     // Match on integer literals
-    let src = "(let classify {n} (match n 0 ~> True _ ~> False))\n(let main {} (classify 0))";
+    let src = "(let classify {n} (match n with 0 -> True _ -> False))\n(let main {} (classify 0))";
     let ty = check(src).unwrap();
     assert_eq!(ty, Type::bool());
 }
@@ -1449,7 +1449,7 @@ fn infer_higher_order_function() {
 #[test]
 fn infer_chained_field_access() {
     let src = r#"
-            (type Point [(:x ~ Int) (:y ~ Int)])
+            (type Point [:x Int :y Int])
             (let sum_coords {p} (+ (:x p) (:y p)))
             (let main {} (sum_coords (Point 3 4)))
         "#;
@@ -1540,7 +1540,7 @@ fn infer_let_binding_shadows_outer() {
 
 #[test]
 fn infer_match_on_bool_literal() {
-    let src = "(match True True ~> 1 False ~> 0)";
+    let src = "(match True with True -> 1 False -> 0)";
     let ty = check_expr(src).unwrap();
     assert_eq!(ty, Type::int());
 }
@@ -1548,21 +1548,21 @@ fn infer_match_on_bool_literal() {
 #[test]
 fn infer_match_variable_pattern_binds() {
     // Variable pattern in match binds the matched value
-    let src = "(match 42 n ~> (+ n 1))";
+    let src = "(match 42 with n -> (+ n 1))";
     let ty = check_expr(src).unwrap();
     assert_eq!(ty, Type::int());
 }
 
 #[test]
 fn infer_match_guard_typechecks() {
-    let src = "(match 42 n if (> n 0) ~> n _ ~> 0)";
+    let src = "(match 42 with n if (> n 0) -> n _ -> 0)";
     let ty = check_expr(src).unwrap();
     assert_eq!(ty, Type::int());
 }
 
 #[test]
 fn reject_match_guard_non_bool() {
-    let src = "(match 42 n if n ~> n _ ~> 0)";
+    let src = "(match 42 with n if n -> n _ -> 0)";
     let result = check_expr(src);
     assert!(result.is_err(), "expected non-bool guard to fail");
 }
@@ -1601,9 +1601,9 @@ fn infer_variant_in_match_with_binding() {
     let src = r#"
             (type ['a] Option [None (Some ~ 'a)])
             (let unwrap_or {opt default}
-              (match opt
-                (Some x) ~> x
-                None     ~> default))
+              (match opt with
+                (Some x) -> x
+                None     -> default))
             (let main {} (unwrap_or (Some 99) 0))
         "#;
     let ty = check(src).unwrap();
@@ -1613,10 +1613,10 @@ fn infer_variant_in_match_with_binding() {
 #[test]
 fn infer_record_pattern_with_partial_destructuring() {
     let src = r#"
-            (type Person [(:name ~ String) (:age ~ Int)])
+            (type Person [:name String :age Int])
             (let age_of {person}
-              (match person
-                (Person :age age) ~> age))
+              (match person with
+                (Person :age age) -> age))
             (let main {} (age_of (Person "Ada" 37)))
         "#;
     let ty = check(src).unwrap();
@@ -1626,11 +1626,11 @@ fn infer_record_pattern_with_partial_destructuring() {
 #[test]
 fn infer_nested_record_pattern() {
     let src = r#"
-            (type Address [(:city ~ String)])
-            (type Person [(:name ~ String) (:address ~ Address)])
+            (type Address [:city String])
+            (type Person [:name String :address Address])
             (let city_of {person}
-              (match person
-                (Person :address (Address :city city)) ~> city))
+              (match person with
+                (Person :address (Address :city city)) -> city))
             (let main {} (city_of (Person "Ada" (Address "London"))))
         "#;
     let ty = check(src).unwrap();
@@ -1640,10 +1640,10 @@ fn infer_nested_record_pattern() {
 #[test]
 fn reject_unknown_field_in_record_pattern() {
     let src = r#"
-            (type Person [(:name ~ String) (:age ~ Int)])
+            (type Person [:name String :age Int])
             (let age_of {person}
-              (match person
-                (Person :height h) ~> h))
+              (match person with
+                (Person :height h) -> h))
         "#;
     let err = check(src).expect_err("expected unknown field error");
     match err {
@@ -1658,9 +1658,9 @@ fn reject_non_exhaustive_variant_match() {
             (type LotsOVariants [One Two (Three ~ Int) Four Five (Six ~ String)])
             (let main {}
               (let [x One]
-                (match x
-                  One ~> ()
-                  Two ~> ())))
+                (match x with
+                  One -> ()
+                  Two -> ())))
         "#;
     let err = check(src).expect_err("expected non-exhaustive match");
     match err {
@@ -1676,9 +1676,9 @@ fn accept_exhaustive_variant_match_with_or_pattern() {
     let src = r#"
             (type TrafficLight [Red Yellow Green])
             (let to_int {light}
-              (match light
-                Red | Yellow ~> 0
-                Green ~> 1))
+              (match light with
+                (| Red Yellow) -> 0
+                Green -> 1))
             (let main {} (to_int Red))
         "#;
     let ty = check(src).unwrap();
@@ -1689,8 +1689,8 @@ fn accept_exhaustive_variant_match_with_or_pattern() {
 fn reject_non_exhaustive_list_match_missing_empty() {
     let src = r#"
             (let classify {xs}
-              (match xs
-                [h | t] ~> 1))
+              (match xs with
+                [h | t] -> 1))
             (let main {} (classify [1]))
         "#;
     let err = check(src).expect_err("expected non-exhaustive match");
@@ -1706,8 +1706,8 @@ fn reject_non_exhaustive_list_match_missing_empty() {
 fn reject_non_exhaustive_list_match_missing_cons() {
     let src = r#"
             (let classify {xs}
-              (match xs
-                [] ~> 0))
+              (match xs with
+                [] -> 0))
             (let main {} (classify []))
         "#;
     let err = check(src).expect_err("expected non-exhaustive match");
@@ -1723,9 +1723,9 @@ fn reject_non_exhaustive_list_match_missing_cons() {
 fn accept_exhaustive_list_match() {
     let src = r#"
             (let classify {xs}
-              (match xs
-                [] ~> 0
-                [h | t] ~> 1))
+              (match xs with
+                [] -> 0
+                [h | t] -> 1))
             (let main {} (classify []))
         "#;
     let ty = check(src).unwrap();
@@ -1734,7 +1734,7 @@ fn accept_exhaustive_list_match() {
 
 #[test]
 fn reject_non_exhaustive_bool_match() {
-    let err = check_expr("(match True True ~> 1)").expect_err("expected non-exhaustive match");
+    let err = check_expr("(match True with True -> 1)").expect_err("expected non-exhaustive match");
     match err {
         TypeError::NonExhaustiveMatch { missing, .. } => {
             assert_eq!(missing, vec!["False"]);
@@ -1745,13 +1745,13 @@ fn reject_non_exhaustive_bool_match() {
 
 #[test]
 fn accept_exhaustive_bool_match_with_or_pattern() {
-    let ty = check_expr("(match True True | False ~> 1)").unwrap();
+    let ty = check_expr("(match True with (| True False) -> 1)").unwrap();
     assert_eq!(ty, Type::int());
 }
 
 #[test]
 fn reject_non_exhaustive_int_match_requires_catch_all() {
-    let err = check_expr("(match 7 7 ~> 1)").expect_err("expected non-exhaustive match");
+    let err = check_expr("(match 7 with 7 -> 1)").expect_err("expected non-exhaustive match");
     match err {
         TypeError::NonExhaustiveMatch { missing, .. } => {
             assert_eq!(missing, vec!["_"]);
@@ -1762,7 +1762,7 @@ fn reject_non_exhaustive_int_match_requires_catch_all() {
 
 #[test]
 fn accept_exhaustive_int_match_with_catch_all() {
-    let ty = check_expr("(match 7 7 ~> 1 _ ~> 0)").unwrap();
+    let ty = check_expr("(match 7 with 7 -> 1 _ -> 0)").unwrap();
     assert_eq!(ty, Type::int());
 }
 
@@ -1889,7 +1889,7 @@ fn reject_float_comparison_with_int() {
 #[test]
 fn reject_match_arms_type_mismatch() {
     // Arms return different types: Int vs Bool
-    let result = check_expr("(match True True ~> 1 False ~> False)");
+    let result = check_expr("(match True with True -> 1 False -> False)");
     assert!(
         matches!(
             result,
@@ -1949,7 +1949,7 @@ fn extern_wrong_arg_type_is_rejected() {
 
 #[test]
 fn infer_string_literal_pattern() {
-    let src = r#"(let greet {s} (match s "hello" ~> "hi!" _ ~> "?"))
+    let src = r#"(let greet {s} (match s with "hello" -> "hi!" _ -> "?"))
 (let main {} (greet "hello"))"#;
     let ty = check(src).unwrap();
     assert_eq!(ty, Type::string());
@@ -1958,7 +1958,7 @@ fn infer_string_literal_pattern() {
 #[test]
 fn infer_or_pattern_match() {
     // All alternatives are Int literals; result is Bool
-    let src = "(let pred {x} (match x 1 | 2 | 3 ~> True _ ~> False))\n(let main {} (pred 1))";
+    let src = "(let pred {x} (match x with (| 1 2 3) -> True _ -> False))\n(let main {} (pred 1))";
     let ty = check(src).unwrap();
     assert_eq!(ty, Type::bool());
 }
@@ -1966,7 +1966,8 @@ fn infer_or_pattern_match() {
 #[test]
 fn reject_or_pattern_type_mismatch() {
     // or-pattern alternatives must agree with the target type; 1 is Int, True is Bool
-    let result = check("(let pred {x} (match x 1 | True ~> 0 _ ~> 1))\n(let main {} (pred 1))");
+    let result =
+        check("(let pred {x} (match x with (| 1 True) -> 0 _ -> 1))\n(let main {} (pred 1))");
     assert!(
         result.is_err(),
         "expected type error: Int vs Bool in or-pattern"
@@ -1976,14 +1977,16 @@ fn reject_or_pattern_type_mismatch() {
 #[test]
 fn infer_multi_target_match() {
     // Two targets, two patterns per arm; both arms return Bool
-    let src = "(let both {x y} (match x y 1 1 ~> True _ _ ~> False))\n(let main {} (both 1 1))";
+    let src =
+        "(let both {x y} (match x y with 1 1 -> True _ _ -> False))\n(let main {} (both 1 1))";
     let ty = check(src).unwrap();
     assert_eq!(ty, Type::bool());
 }
 
 #[test]
 fn infer_empty_list_pattern() {
-    let src = "(let classify {lst} (match lst [] ~> 0 [h | _] ~> 1))\n(let main {} (classify []))";
+    let src =
+        "(let classify {lst} (match lst with [] -> 0 [h | _] -> 1))\n(let main {} (classify []))";
     let ty = check(src).unwrap();
     assert_eq!(ty, Type::int());
 }
@@ -1991,7 +1994,7 @@ fn infer_empty_list_pattern() {
 #[test]
 fn infer_cons_pattern_binds_head() {
     // h is bound to the head element — must be Int since the list is Int list
-    let src = "(let head_or_zero {lst} (match lst [] ~> 0 [h | _] ~> h))\n(let main {} (head_or_zero [1 2 3]))";
+    let src = "(let head_or_zero {lst} (match lst with [] -> 0 [h | _] -> h))\n(let main {} (head_or_zero [1 2 3]))";
     let ty = check(src).unwrap();
     assert_eq!(ty, Type::int());
 }
@@ -1999,7 +2002,7 @@ fn infer_cons_pattern_binds_head() {
 #[test]
 fn infer_cons_pattern_binds_tail() {
     // t is bound to the tail — must be List Int
-    let src = "(let tail_or_self {lst} (match lst [] ~> lst [_ | t] ~> t))\n(let main {} (tail_or_self [1 2]))";
+    let src = "(let tail_or_self {lst} (match lst with [] -> lst [_ | t] -> t))\n(let main {} (tail_or_self [1 2]))";
     let ty = check(src).unwrap();
     assert_eq!(ty, Type::array(Type::int()));
 }
@@ -2009,9 +2012,9 @@ fn infer_recursive_list_function() {
     // count elements using [] and [h | t] — classic recursive list function
     let src = r#"
             (let count {lst acc}
-              (match lst
-                [] ~> acc
-                [_ | t] ~> (count t (+ acc 1))))
+              (match lst with
+                [] -> acc
+                [_ | t] -> (count t (+ acc 1))))
             (let main {} (count [1 2 3] 0))
         "#;
     let ty = check(src).unwrap();
@@ -2021,7 +2024,7 @@ fn infer_recursive_list_function() {
 #[test]
 fn infer_list_pattern_wildcard_tail() {
     // `_` is valid as the tail pattern
-    let src = "(let first {lst} (match lst [] ~> 0 [h | _] ~> h))\n(let main {} (first [5]))";
+    let src = "(let first {lst} (match lst with [] -> 0 [h | _] -> h))\n(let main {} (first [5]))";
     let ty = check(src).unwrap();
     assert_eq!(ty, Type::int());
 }
@@ -2029,7 +2032,7 @@ fn infer_list_pattern_wildcard_tail() {
 #[test]
 fn infer_singleton_list_pattern_sugar() {
     // `[x]` is sugar for `[x | []]`
-    let src = "(let only_singleton {lst} (match lst [x] ~> x _ ~> 0))\n(let main {} (only_singleton [5]))";
+    let src = "(let only_singleton {lst} (match lst with [x] -> x _ -> 0))\n(let main {} (only_singleton [5]))";
     let ty = check(src).unwrap();
     assert_eq!(ty, Type::int());
 }
@@ -2037,7 +2040,7 @@ fn infer_singleton_list_pattern_sugar() {
 #[test]
 fn infer_multi_head_cons_pattern_sugar() {
     // `[a b | rest]` is sugar for `[a | [b | rest]]`
-    let src = "(let drop_two {lst} (match lst [a b | rest] ~> rest _ ~> []))\n(let main {} (drop_two [1 2 3]))";
+    let src = "(let drop_two {lst} (match lst with [a b | rest] -> rest _ -> []))\n(let main {} (drop_two [1 2 3]))";
     let ty = check(src).unwrap();
     assert_eq!(ty, Type::array(Type::int()));
 }
@@ -2047,9 +2050,9 @@ fn reject_cons_pattern_wrong_element_type() {
     // list is List Int but arm body uses h as Bool — should fail
     let src = r#"
             (let only_bool_list {lst}
-              (match lst
-                [] ~> False
-                [h | _] ~> (= h True)))
+              (match lst with
+                [] -> False
+                [h | _] -> (= h True)))
             (let main {} (only_bool_list [1 2]))
         "#;
     assert!(
@@ -2089,7 +2092,7 @@ fn reject_unbound_in_let_body() {
 fn reject_field_access_on_non_record() {
     // Accessing :x on an Int literal must fail
     let src = r#"
-            (type Point [(:x ~ Int) (:y ~ Int)])
+            (type Point [:x Int :y Int])
             (let test {} (:x 42))
         "#;
     let result = check(src);
@@ -2100,7 +2103,7 @@ fn reject_field_access_on_non_record() {
 fn reject_unknown_field_on_record() {
     // :z is not a field of Point — fails during the function's type-check
     let src = r#"
-            (type Point [(:x ~ Int) (:y ~ Int)])
+            (type Point [:x Int :y Int])
             (let get_z {p} (:z p))
         "#;
     let result = check(src);
@@ -2115,7 +2118,7 @@ fn reject_wrong_constructor_arg_type() {
     // (+ s True) — s is Int (from Some 1), True is Bool — type error
     let src = r#"
             (type ['a] Option [None (Some ~ 'a)])
-            (let bad_match {x} (match x (Some s) ~> (+ s True) None ~> 0))
+            (let bad_match {x} (match x with (Some s) -> (+ s True) None -> 0))
         "#;
     let result = check(src);
     assert!(result.is_err(), "expected type error: Bool used with +");

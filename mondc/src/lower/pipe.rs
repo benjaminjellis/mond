@@ -5,7 +5,11 @@ impl Lowerer {
         match expr {
             Expr::Variable(name, _) if name == "_" => 1,
             Expr::Variable(_, _) | Expr::Literal(_, _) => 0,
-            Expr::List(items, _) => items.iter().map(Self::count_pipe_holes).sum(),
+            Expr::List(items, tail, _) => items
+                .iter()
+                .chain(tail.as_deref())
+                .map(Self::count_pipe_holes)
+                .sum(),
             Expr::LetFunc { value, .. } => Self::count_pipe_holes(value),
             Expr::LetLocal { value, body, .. } => {
                 Self::count_pipe_holes(value) + Self::count_pipe_holes(body)
@@ -57,11 +61,12 @@ impl Lowerer {
                 .take()
                 .expect("pipe hole replacement should be present"),
             Expr::Variable(_, _) | Expr::Literal(_, _) => expr,
-            Expr::List(items, span) => Expr::List(
+            Expr::List(items, tail, span) => Expr::List(
                 items
                     .into_iter()
                     .map(|item| Self::substitute_pipe_hole(item, replacement))
                     .collect(),
+                tail.map(|tail| Box::new(Self::substitute_pipe_hole(*tail, replacement))),
                 span,
             ),
             Expr::LetFunc {

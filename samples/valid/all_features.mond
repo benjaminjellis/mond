@@ -8,17 +8,13 @@
 
 ;; extern declarations (`extern let`, nullary extern let, and extern type)
 (pub extern let println ~ (String -> Unit) io/format)
-(extern let system_time ~ (Unit -> Int) erlang/system_time)
+(extern let system_time ~ ({} -> Int) erlang/system_time)
 (pub extern type ['k 'v] Dict maps/map)
 
 ;; type declarations: generic variant and generic record
-(pub type ['a 'e] Result [
-  (Ok ~ 'a)
-  (Error ~ 'e)])
-
 (pub type ['a] Box [
-  (:value ~ 'a)
-  (:label ~ String)])
+  :value 'a
+  :label String])
 
 ;; top-level function (`let`) with recursion + `if`
 (let factorial {n}
@@ -34,21 +30,21 @@
 
 ;; list literal + list pattern match ([] and [h | t])
 (let sum_list {xs}
-  (match xs
-    [] ~> 0
-    [h | t] ~> (+ h (sum_list t))))
+  (match xs with
+    [] -> 0
+    [h | t] -> (+ h (sum_list t))))
 
 ;; multi-target + wildcard patterns
 (let pair_tag {x y}
-  (match x
-    y 0 0 ~> "both zero"
-    _ _ ~> "not both zero"))
+  (match x y with
+    0 0 -> "both zero"
+    _ _ -> "not both zero"))
 
 ;; `|` patterns
 (let describe_day {day}
-  (match day
-    "Saturday" | "Sunday" ~> "weekend"
-    _ ~> "weekday"))
+  (match day with
+    (| "Saturday" "Sunday") -> "weekend"
+    _ -> "weekday"))
 
 ;; record construction + field access
 (let make_box {x}

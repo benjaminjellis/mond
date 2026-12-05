@@ -11,7 +11,7 @@ use crate::{
 
 const RESULT_STD_SRC: &str = r#"
 (pub type ['a 'e] Result [(Ok ~ 'a) (Error ~ 'e)])
-(pub let bind {m func} (match m (Ok x) ~> (func x) (Error e) ~> (Error e)))
+(pub let bind {m func} (match m with (Ok x) -> (func x) (Error e) -> (Error e)))
 "#;
 
 const TESTING_STD_SRC: &str = r#"
@@ -91,7 +91,7 @@ fn imported_record_update_normalizes_qualified_constructor_types() {
     let src = "(let expire_cookie {attributes} (with attributes :max_age (Some 0)))";
 
     let imported_type_decls =
-        exported_type_decls("(pub type Attributes [(:max_age ~ (option/Option Int))])");
+        exported_type_decls("(pub type Attributes [:max_age (option/Option Int)])");
 
     let mut imported_schemes = HashMap::new();
     imported_schemes.insert(
@@ -140,7 +140,7 @@ fn imported_record_update_normalizes_qualified_constructor_types() {
 
 #[test]
 fn error_identifier_is_allowed_in_bindings() {
-    let src = "(let main {error} (match error _ ~> error))";
+    let src = "(let main {error} (match error with _ -> error))";
     let result = compile_with_imports_api(CompileWithImportsInput {
         module_name: "main",
         source: src,
@@ -256,7 +256,7 @@ fn top_level_mutual_recursion_compiles() {
 
 #[test]
 fn duplicate_record_fields_error() {
-    let src = "(type LotsOfFields [(:record ~ String) (:record ~ String)])";
+    let src = "(type LotsOfFields [:record String :record String])";
     let result = compile_with_imports_api(CompileWithImportsInput {
         module_name: "main",
         source: src,
@@ -278,7 +278,7 @@ fn duplicate_record_fields_error() {
 #[test]
 fn record_constructor_type_mismatch_points_to_field_value() {
     let src = r#"
-        (type Builder [(:initialised ~ Int)])
+        (type Builder [:initialised Int])
         (let new {}
           (Builder :initialised "oops"))
     "#;
@@ -603,7 +603,7 @@ fn qualified_constructor_patterns_lower_and_typecheck() {
         option_src.to_string(),
     )];
     let analysis = crate::build_project_analysis(&std_mods, &[]).expect("analysis");
-    let src = "(use option)\n(let main {x} (match x option/None ~> 0 (option/Some y) ~> y))";
+    let src = "(use option)\n(let main {x} (match x with option/None -> 0 (option/Some y) -> y))";
     let resolved = crate::resolve_imports_for_source(src, &analysis.module_exports, &analysis);
     let report = compile_with_imports_report_api(CompileWithImportsInput {
         module_name: "main",
@@ -671,7 +671,7 @@ fn importing_type_name_brings_variant_constructors_into_scope() {
 
 #[test]
 fn qualified_only_use_keeps_record_field_accessors_available() {
-    let map_src = "(pub type ['a 'b] TakeResult [(:value ~ 'a) (:rest ~ 'b)])\n(pub let take {} (TakeResult :value \"mond\" :rest \"std\"))";
+    let map_src = "(pub type ['a 'b] TakeResult [:value 'a :rest 'b])\n(pub let take {} (TakeResult :value \"mond\" :rest \"std\"))";
     let std_mods = vec![(
         "map".to_string(),
         "mond_map".to_string(),
@@ -708,7 +708,7 @@ fn qualified_only_use_keeps_record_field_accessors_available() {
 
 #[test]
 fn qualified_only_use_keeps_record_updates_available() {
-    let map_src = "(pub type ['a 'b] TakeResult [(:value ~ 'a) (:rest ~ 'b)])\n(pub let take {} (TakeResult :value \"mond\" :rest \"std\"))";
+    let map_src = "(pub type ['a 'b] TakeResult [:value 'a :rest 'b])\n(pub let take {} (TakeResult :value \"mond\" :rest \"std\"))";
     let std_mods = vec![(
         "map".to_string(),
         "mond_map".to_string(),
@@ -745,10 +745,10 @@ fn qualified_only_use_keeps_record_updates_available() {
 
 #[test]
 fn qualified_calls_keep_same_basename_record_types_distinct() {
-    let a_src = "(pub type Connection [(:id ~ Int)])\n\
+    let a_src = "(pub type Connection [:id Int])\n\
                  (pub let id {connection} (:id connection))\n\
                  (pub let make {id} (Connection :id id))";
-    let b_src = "(pub type Connection [(:id ~ Int)])\n\
+    let b_src = "(pub type Connection [:id Int])\n\
                  (pub let make {id} (Connection :id id))";
     let mods = vec![
         ("a".to_string(), "mond_a".to_string(), a_src.to_string()),
@@ -792,9 +792,9 @@ fn qualified_calls_keep_same_basename_record_types_distinct() {
 
 #[test]
 fn plain_field_accessor_value_is_polymorphic_across_imported_record_types() {
-    let a_src = "(pub type First [(:state ~ Int)])\n\
+    let a_src = "(pub type First [:state Int])\n\
                  (pub let make {} (First :state 1))";
-    let b_src = "(pub type Second [(:state ~ Int)])\n\
+    let b_src = "(pub type Second [:state Int])\n\
                  (pub let make {} (Second :state 2))";
     let mods = vec![
         ("a".to_string(), "mond_a".to_string(), a_src.to_string()),
@@ -840,7 +840,7 @@ fn qualified_imported_extern_type_is_consistent_across_module_functions() {
     let factory_src = "(use process [Name])\n\
                        (pub extern type ['arg 'data] Message)\n\
                        (pub type ['arg 'data] SupervisorRef [(NamedSupervisor ~ (Name (Message 'arg 'data)))])\n\
-                       (pub type ['arg 'data] Builder [(:name ~ (Name (Message 'arg 'data)))])\n\
+                       (pub type ['arg 'data] Builder [:name (Name (Message 'arg 'data))])\n\
                        (pub let get_by_name {name} (NamedSupervisor name))\n\
                        (pub let make_builder {name} (Builder :name name))\n\
                        (pub let named {name builder} (with builder :name name))";
@@ -910,7 +910,7 @@ fn qualified_imported_extern_type_is_consistent_across_module_functions() {
 #[test]
 fn qualified_accessors_do_not_overfit_to_local_record_with_same_fields() {
     let handler_src = "(pub type ['user_message] LoopMessage [(Packet ~ Int) (Custom ~ 'user_message)])\n\
-                       (pub type ['user_message] Connection [(:socket ~ Int) (:transport ~ Int)])\n\
+                       (pub type ['user_message] Connection [:socket Int :transport Int])\n\
                        (pub type ['state 'user_message] Next [(Continue ~ 'state)])\n\
                        (pub let socket_value {connection} (:socket connection))\n\
                        (pub let transport_value {connection} (:transport connection))";
@@ -935,7 +935,7 @@ fn qualified_accessors_do_not_overfit_to_local_record_with_same_fields() {
     let analysis = crate::build_project_analysis(&mods, &[]).expect("analysis");
     let src = "(use handler)\n\
                (use acceptor)\n\
-               (pub type ['user_message] Connection [(:socket ~ Int) (:transport ~ Int)])\n\
+               (pub type ['user_message] Connection [:socket Int :transport Int])\n\
                (let convert_loop {loop_fn}\n\
                  (f {state msg conn} ->\n\
                    (let [public_conn (Connection\n\
@@ -974,7 +974,7 @@ fn qualified_accessors_do_not_overfit_to_local_record_with_same_fields() {
 
 #[test]
 fn field_access_on_private_imported_record_reports_inaccessible_private_record() {
-    let fs_src = "(type Dir [(:path ~ String)])\n(pub let make_dir {} (Dir :path \"./tmp\"))";
+    let fs_src = "(type Dir [:path String])\n(pub let make_dir {} (Dir :path \"./tmp\"))";
     let std_mods = vec![("fs".to_string(), "mond_fs".to_string(), fs_src.to_string())];
     let analysis = crate::build_project_analysis(&std_mods, &[]).expect("analysis");
     let src = "(use fs [make_dir])\n(let main {} (:name (make_dir)))";
@@ -1015,8 +1015,8 @@ fn field_access_on_private_imported_record_reports_inaccessible_private_record()
 
 #[test]
 fn field_access_uses_the_record_type_not_just_field_name() {
-    let src = "(type ['s] ContinuePayload [(:state ~ 's)])\n\
-               (type ['s] Initialised [(:state ~ 's)])\n\
+    let src = "(type ['s] ContinuePayload [:state 's])\n\
+               (type ['s] Initialised [:state 's])\n\
                (let continue_payload_state {continue}\n\
                  (:state continue))\n\
                (let main {}\n\
@@ -1049,8 +1049,8 @@ fn field_access_uses_the_record_type_not_just_field_name() {
 
 #[test]
 fn field_access_codegen_uses_record_qualified_index_when_labels_overlap() {
-    let src = "(type ContinuePayload [(:id ~ Int) (:state ~ Int)])\n\
-               (type Initialised [(:state ~ Int)])\n\
+    let src = "(type ContinuePayload [:id Int :state Int])\n\
+               (type Initialised [:state Int])\n\
                (let main {} (:state (ContinuePayload :id 0 :state 1)))";
     let output = compile_with_imports_api(CompileWithImportsInput {
         module_name: "main",
@@ -1076,8 +1076,8 @@ fn field_access_codegen_uses_record_qualified_index_when_labels_overlap() {
 
 #[test]
 fn record_update_codegen_uses_record_qualified_index_when_labels_overlap() {
-    let src = "(type ContinuePayload [(:id ~ Int) (:state ~ Int)])\n\
-               (type Initialised [(:state ~ Int)])\n\
+    let src = "(type ContinuePayload [:id Int :state Int])\n\
+               (type Initialised [:state Int])\n\
                (let main {} (with (ContinuePayload :id 0 :state 1) :state 2))";
     let output = compile_with_imports_api(CompileWithImportsInput {
         module_name: "main",
@@ -1103,12 +1103,12 @@ fn record_update_codegen_uses_record_qualified_index_when_labels_overlap() {
 
 #[test]
 fn nested_constructor_pattern_keeps_payload_bindings() {
-    let src = "(type ContinuePayload [(:state ~ Int) (:selector ~ Int)])\n\
+    let src = "(type ContinuePayload [:state Int :selector Int])\n\
                (type Next [(Continue ~ ContinuePayload) Stop])\n\
                (let unwrap {value}\n\
-                 (match value\n\
-                   (Continue (ContinuePayload current_state _)) ~> current_state\n\
-                   Stop ~> 0))";
+                 (match value with\n\
+                   (Continue (ContinuePayload current_state _)) -> current_state\n\
+                   Stop -> 0))";
     let output = compile_with_imports_api(CompileWithImportsInput {
         module_name: "main",
         source: src,
@@ -1140,7 +1140,7 @@ fn qualified_type_reference_in_type_declaration_is_supported() {
         process_src.to_string(),
     )];
     let analysis = crate::build_project_analysis(&std_mods, &[]).expect("analysis");
-    let src = "(use process)\n(type ['m] Actor [(:name ~ (process/Name 'm))])\n(let main {} ())";
+    let src = "(use process)\n(type ['m] Actor [:name (process/Name 'm)])\n(let main {} ())";
     let resolved = crate::resolve_imports_for_source(src, &analysis.module_exports, &analysis);
     let report = compile_with_imports_report_api(CompileWithImportsInput {
         module_name: "main",
@@ -1177,7 +1177,7 @@ fn qualified_only_use_still_requires_qualified_type_spelling() {
         process_src.to_string(),
     )];
     let analysis = crate::build_project_analysis(&std_mods, &[]).expect("analysis");
-    let src = "(use process)\n(type ['m] Actor [(:name ~ (Name 'm))])\n(let main {} ())";
+    let src = "(use process)\n(type ['m] Actor [:name (Name 'm)])\n(let main {} ())";
     let resolved = crate::resolve_imports_for_source(src, &analysis.module_exports, &analysis);
     let report = compile_with_imports_report_api(CompileWithImportsInput {
         module_name: "main",
@@ -1324,7 +1324,7 @@ fn type_declaration_accepts_imported_extern_type() {
     let src = r#"
         (use unknown [Unknown])
         (pub extern type Pid)
-        (pub type SubjectPayload [(:owner ~ Pid) (:tag ~ Unknown)])
+        (pub type SubjectPayload [:owner Pid :tag Unknown])
     "#;
     let resolved = crate::resolve_imports_for_source(src, &analysis.module_exports, &analysis);
     let report = compile_with_imports_report_api(CompileWithImportsInput {
@@ -1455,7 +1455,7 @@ fn type_declaration_reports_unknown_type_without_import() {
 
 #[test]
 fn type_declaration_reports_missing_type_arguments() {
-    let src = "(type ['s 'm] ContinuePayload [(:state ~ 's) (:select ~ 'm)])\n(pub type ['s 'm] Next [(Continue ~ ContinuePayload)])";
+    let src = "(type ['s 'm] ContinuePayload [:state 's :select 'm])\n(pub type ['s 'm] Next [(Continue ~ ContinuePayload)])";
     let report = compile_with_imports_report_api(CompileWithImportsInput {
         module_name: "main",
         source: src,
@@ -1488,7 +1488,7 @@ fn type_declaration_reports_missing_type_arguments() {
 
 #[test]
 fn type_declaration_accepts_unparenthesized_applied_payload_type() {
-    let src = "(type ['s 'm] ContinuePayload [(:state ~ 's) (:select ~ 'm)])\n\
+    let src = "(type ['s 'm] ContinuePayload [:state 's :select 'm])\n\
                (pub type ['s 'm] Next [(Continue ~ ContinuePayload 's 'm)])";
     let report = compile_with_imports_report_api(CompileWithImportsInput {
         module_name: "main",
@@ -1518,7 +1518,7 @@ fn type_declaration_accepts_unparenthesized_applied_payload_type() {
 
 #[test]
 fn type_declaration_accepts_mixed_applied_and_standalone_payload_types() {
-    let src = "(type ['s 'm] ContinuePayload [(:state ~ 's) (:select ~ 'm)])\n\
+    let src = "(type ['s 'm] ContinuePayload [:state 's :select 'm])\n\
                (pub type ['s 'm] Next [(Continue ~ ContinuePayload 's 'm Int)])";
     let report = compile_with_imports_report_api(CompileWithImportsInput {
         module_name: "main",
@@ -1550,7 +1550,7 @@ fn type_declaration_accepts_mixed_applied_and_standalone_payload_types() {
 fn type_declaration_accepts_nested_type_application() {
     let src = "(type ['a] Option [None (Some ~ 'a)])\n\
                (pub extern type ['p] Selector)\n\
-               (type ['m] ContinuePayload [(:select ~ (Selector (Option 'm)))])\n\
+               (type ['m] ContinuePayload [:select (Selector (Option 'm))])\n\
                (let main {} ())";
     let report = compile_with_imports_report_api(CompileWithImportsInput {
         module_name: "main",
@@ -1580,7 +1580,7 @@ fn type_declaration_accepts_nested_type_application() {
 
 #[test]
 fn nullary_extern_call_lowers_to_zero_arity() {
-    let src = "(extern let now ~ (Unit -> Int) erlang/system_time)\n(let main {} (now))";
+    let src = "(extern let now ~ ({} -> Int) erlang/system_time)\n(let main {} (now))";
     let output = compile_with_imports_api(CompileWithImportsInput {
         module_name: "main",
         source: src,
@@ -2020,7 +2020,7 @@ fn unused_local_analysis_ignores_underscore_prefixed_bindings() {
 
 #[test]
 fn unused_local_analysis_marks_unused_match_pattern_bindings() {
-    let src = "(let main {x} (match x y ~> 1))";
+    let src = "(let main {x} (match x with y -> 1))";
     let mut lowerer = lower::Lowerer::new();
     let tokens = crate::lexer::Lexer::new(src).lex();
     let file_id = lowerer.add_file("scan.mond".into(), src.into());
@@ -2083,7 +2083,7 @@ fn compile_emits_unused_local_binding_warning() {
 
 #[test]
 fn compile_emits_unused_match_binding_warning() {
-    let src = "(let main {x} (match x y ~> 1))";
+    let src = "(let main {x} (match x with y -> 1))";
     let report = compile_with_imports_report_api(CompileWithImportsInput {
         module_name: "main",
         source: src,
@@ -2167,7 +2167,7 @@ fn compile_emits_hardcoded_compiled_module_name_warning() {
 
 #[test]
 fn compile_emits_unused_type_parameter_warning() {
-    let src = "(type ['s 'm] Box [(:value ~ Int)])\n(let main {} ())";
+    let src = "(type ['s 'm] Box [:value Int])\n(let main {} ())";
     let report = compile_with_imports_report_api(CompileWithImportsInput {
         module_name: "main",
         source: src,
@@ -2201,7 +2201,7 @@ fn compile_emits_unused_type_parameter_warning() {
 
 #[test]
 fn redundant_match_analysis_flags_arm_after_catch_all() {
-    let src = "(let main {x} (match x _ ~> 0 True ~> 1))";
+    let src = "(let main {x} (match x with _ -> 0 True -> 1))";
     let mut lowerer = lower::Lowerer::new();
     let tokens = crate::lexer::Lexer::new(src).lex();
     let file_id = lowerer.add_file("scan.mond".into(), src.into());
@@ -2217,7 +2217,7 @@ fn redundant_match_analysis_flags_arm_after_catch_all() {
 
 #[test]
 fn redundant_match_analysis_flags_duplicate_or_alternative() {
-    let src = "(let main {x} (match x True | True ~> 1 False ~> 0))";
+    let src = "(let main {x} (match x with (| True True) -> 1 False -> 0))";
     let mut lowerer = lower::Lowerer::new();
     let tokens = crate::lexer::Lexer::new(src).lex();
     let file_id = lowerer.add_file("scan.mond".into(), src.into());
@@ -2233,8 +2233,7 @@ fn redundant_match_analysis_flags_duplicate_or_alternative() {
 
 #[test]
 fn redundant_match_analysis_does_not_flag_nested_constructor_as_full_coverage() {
-    let src =
-        "(let main {result} (match result (Ok (Some x)) ~> 1 (Ok None) ~> 2 (Error err) ~> 3))";
+    let src = "(let main {result} (match result with (Ok (Some x)) -> 1 (Ok None) -> 2 (Error err) -> 3))";
     let mut lowerer = lower::Lowerer::new();
     let tokens = crate::lexer::Lexer::new(src).lex();
     let file_id = lowerer.add_file("scan.mond".into(), src.into());
@@ -2256,7 +2255,7 @@ fn redundant_match_analysis_does_not_flag_nested_constructor_as_full_coverage() 
 
 #[test]
 fn redundant_match_analysis_flags_duplicate_constructor_with_wildcard_payload() {
-    let src = "(let main {result} (match result (Ok x) ~> 1 (Ok y) ~> 2 (Error err) ~> 3))";
+    let src = "(let main {result} (match result with (Ok x) -> 1 (Ok y) -> 2 (Error err) -> 3))";
     let mut lowerer = lower::Lowerer::new();
     let tokens = crate::lexer::Lexer::new(src).lex();
     let file_id = lowerer.add_file("scan.mond".into(), src.into());
@@ -2272,7 +2271,7 @@ fn redundant_match_analysis_flags_duplicate_constructor_with_wildcard_payload() 
 
 #[test]
 fn redundant_match_analysis_flags_constructor_after_family_coverage() {
-    let src = "(type Light [Red Amber Green])\n(let main {light} (match light Red ~> 0 Amber ~> 1 Green ~> 2 Red ~> 3))";
+    let src = "(type Light [Red Amber Green])\n(let main {light} (match light with Red -> 0 Amber -> 1 Green -> 2 Red -> 3))";
     let mut lowerer = lower::Lowerer::new();
     let tokens = crate::lexer::Lexer::new(src).lex();
     let file_id = lowerer.add_file("scan.mond".into(), src.into());
@@ -2288,7 +2287,7 @@ fn redundant_match_analysis_flags_constructor_after_family_coverage() {
 
 #[test]
 fn compile_report_emits_redundant_match_warning() {
-    let src = "(let main {x} (match x True ~> 1 False ~> 0 True ~> 2))";
+    let src = "(let main {x} (match x with True -> 1 False -> 0 True -> 2))";
     let report = compile_with_imports_report_api(CompileWithImportsInput {
         module_name: "main",
         source: src,
@@ -2314,7 +2313,7 @@ fn compile_report_emits_redundant_match_warning() {
 
 #[test]
 fn redundant_match_analysis_does_not_flag_specific_list_prefix_arm() {
-    let src = "(let split_unix {path} (match (string/split path \"/\") [\"\"] ~> [] [\"\" | rest] ~> (list/append [\"/\"] rest) rest ~> rest))";
+    let src = "(let split_unix {path} (match (string/split path \"/\") with [\"\"] -> [] [\"\" | rest] -> (list/append [\"/\"] rest) rest -> rest))";
     let mut lowerer = lower::Lowerer::new();
     let tokens = crate::lexer::Lexer::new(src).lex();
     let file_id = lowerer.add_file("scan.mond".into(), src.into());
@@ -2336,7 +2335,7 @@ fn redundant_match_analysis_does_not_flag_specific_list_prefix_arm() {
 
 #[test]
 fn redundant_match_analysis_flags_arm_after_non_empty_list_catch_all() {
-    let src = "(let main {xs} (match xs [h | t] ~> 1 [x | xs2] ~> 2 [] ~> 0))";
+    let src = "(let main {xs} (match xs with [h | t] -> 1 [x | xs2] -> 2 [] -> 0))";
     let mut lowerer = lower::Lowerer::new();
     let tokens = crate::lexer::Lexer::new(src).lex();
     let file_id = lowerer.add_file("scan.mond".into(), src.into());
@@ -2393,8 +2392,7 @@ fn qualified_only_import_warning_flags_unused_module_import() {
 
 #[test]
 fn qualified_only_import_used_in_type_decl_is_not_flagged_unused() {
-    let src =
-        "(use std/process)\n(type ['m] Actor [(:name ~ (process/Name 'm))])\n(let main {} ())";
+    let src = "(use std/process)\n(type ['m] Actor [:name (process/Name 'm)])\n(let main {} ())";
     let mut lowerer = lower::Lowerer::new();
     let tokens = crate::lexer::Lexer::new(src).lex();
     let file_id = lowerer.add_file("scan.mond".into(), src.into());
@@ -2516,7 +2514,8 @@ fn unqualified_import_warnings_skip_wildcard_when_module_is_used_qualified() {
 
 #[test]
 fn qualified_only_import_used_in_pattern_is_not_flagged_unused() {
-    let src = "(use std/option)\n(let main {x} (match x option/None ~> 0 (option/Some y) ~> y))";
+    let src =
+        "(use std/option)\n(let main {x} (match x with option/None -> 0 (option/Some y) -> y))";
     let mut lowerer = lower::Lowerer::new();
     let tokens = crate::lexer::Lexer::new(src).lex();
     let file_id = lowerer.add_file("scan.mond".into(), src.into());
@@ -2544,7 +2543,7 @@ fn qualified_only_import_used_in_pattern_is_not_flagged_unused() {
 
 #[test]
 fn qualified_only_import_used_in_record_pattern_is_not_flagged_unused() {
-    let src = "(use otp/actor)\n(let main {started} (match started (actor/Started :pid pid :data _) ~> pid _ ~> 0))";
+    let src = "(use otp/actor)\n(let main {started} (match started with (actor/Started :pid pid :data _) -> pid _ -> 0))";
     let mut lowerer = lower::Lowerer::new();
     let tokens = crate::lexer::Lexer::new(src).lex();
     let file_id = lowerer.add_file("scan.mond".into(), src.into());
@@ -2583,7 +2582,7 @@ fn quick_diagnostics_report_surfaces_basic_unused_import_warning() {
 #[test]
 fn unqualified_import_warnings_count_type_decl_usage() {
     let src =
-        "(use std/option [Option])\n(type Attributes [(:max_age ~ Option Int)])\n(let main {} ())";
+        "(use std/option [Option])\n(type Attributes [:max_age (Option Int)])\n(let main {} ())";
     let mut lowerer = lower::Lowerer::new();
     let tokens = crate::lexer::Lexer::new(src).lex();
     let file_id = lowerer.add_file("scan.mond".into(), src.into());
@@ -2657,7 +2656,7 @@ fn unqualified_import_warnings_count_record_constructor_usage_for_type_import() 
     let mut module_exports = HashMap::new();
     module_exports.insert("unknown".to_string(), vec!["DecodeError".to_string()]);
     let imported_type_decls =
-        exported_type_decls("(pub type DecodeError [(:expected ~ String) (:found ~ String)])");
+        exported_type_decls("(pub type DecodeError [:expected String :found String])");
     let warnings = warnings::unused_unqualified_import_diagnostics(
         &decls,
         file_id,
@@ -2676,7 +2675,7 @@ fn unqualified_import_warnings_count_record_constructor_usage_for_type_import() 
 
 #[test]
 fn unused_type_analysis_marks_private_unreferenced_type() {
-    let src = "(type Attributes [(:max_age ~ Int)])\n(let main {} ())";
+    let src = "(type Attributes [:max_age Int])\n(let main {} ())";
     let mut lowerer = lower::Lowerer::new();
     let tokens = crate::lexer::Lexer::new(src).lex();
     let file_id = lowerer.add_file("scan.mond".into(), src.into());
@@ -2755,8 +2754,8 @@ fn unused_type_param_analysis_ignores_referenced_params() {
 #[test]
 fn infer_module_expr_types_include_function_arg_and_match_binding_spans() {
     let src = "(let inspect {input}\n\
-                 (match 1\n\
-                   value ~> (+ value input)))";
+                 (match 1 with\n\
+                   value -> (+ value input)))";
     let expr_types = infer_module_expr_types(
         "main",
         src,

@@ -64,53 +64,16 @@ impl Lowerer {
             return None;
         }
 
-        let mut groups: Vec<Vec<&SExpr>> = Vec::new();
-        let mut current: Vec<&SExpr> = Vec::new();
-        let mut saw_arrow = false;
-        for item in items {
-            if let SExpr::Atom(t) = item
-                && matches!(t.kind, TokenKind::ThinArrow)
-            {
-                saw_arrow = true;
-                if !current.is_empty() {
-                    groups.push(std::mem::take(&mut current));
-                }
-            } else {
-                current.push(item);
-            }
-        }
-        if !current.is_empty() {
-            groups.push(current);
-        }
-
-        if !saw_arrow {
+        let groups = self.split_type_arrow_groups(file_id, items, span.clone())?;
+        if groups.len() == 1 {
             return self.lower_type_usage_application(file_id, items, span);
         }
-        if groups.is_empty() {
-            self.error(
-                Diagnostic::error()
-                    .with_message("empty type signature")
-                    .with_labels(vec![Label::primary(file_id, span)]),
-            );
-            return None;
-        }
-
-        let lower_group = |this: &mut Self, group: Vec<&SExpr>| -> Option<TypeUsage> {
-            if group.len() == 1 {
-                this.lower_type_usage_sexpr(file_id, group[0])
-            } else {
-                let group_span = group
-                    .first()
-                    .map(|s| s.span().start)
-                    .zip(group.last().map(|s| s.span().end))
-                    .map(|(start, end)| start..end)
-                    .unwrap_or(0..0);
-                this.lower_type_usage_application(
-                    file_id,
-                    &group.into_iter().cloned().collect::<Vec<_>>(),
-                    group_span,
-                )
+        let lower_group = |this: &mut Self, group: &[SExpr]| -> Option<TypeUsage> {
+            if let [single] = group {
+                return this.lower_type_usage_sexpr(file_id, single);
             }
+            let group_span = group[0].span().start..group[group.len() - 1].span().end;
+            this.lower_type_usage_application(file_id, group, group_span)
         };
 
         let mut lowered: Vec<TypeUsage> = groups
@@ -123,6 +86,26 @@ impl Lowerer {
             let span = seg.span().start..acc.span().end;
             TypeUsage::Fun(Box::new(seg), Box::new(acc), span)
         }))
+    }
+
+    fn split_type_arrow_groups<'a>(
+        &mut self,
+        file_id: usize,
+        items: &'a [SExpr],
+        span: Range<usize>,
+    ) -> Option<Vec<&'a [SExpr]>> {
+        let groups: Vec<_> = items
+            .split(|item| matches!(item, SExpr::Atom(t) if t.kind == TokenKind::ThinArrow))
+            .collect();
+        if groups.iter().any(|group| group.is_empty()) {
+            self.error(
+                Diagnostic::error()
+                    .with_message("missing type before or after `->`")
+                    .with_labels(vec![Label::primary(file_id, span)]),
+            );
+            return None;
+        }
+        Some(groups)
     }
 
     fn lower_type_usage_application(
@@ -203,40 +186,13 @@ impl Lowerer {
                     return None;
                 }
 
-                // Group consecutive non-arrow items; each group becomes one TypeSig.
-                let mut groups: Vec<Vec<&SExpr>> = Vec::new();
-                let mut current: Vec<&SExpr> = Vec::new();
-                for item in items {
-                    if let SExpr::Atom(t) = item
-                        && matches!(t.kind, TokenKind::ThinArrow)
-                    {
-                        if !current.is_empty() {
-                            groups.push(std::mem::take(&mut current));
-                        }
-                    } else {
-                        current.push(item);
-                    }
-                }
-                if !current.is_empty() {
-                    groups.push(current);
-                }
-
-                if groups.is_empty() {
-                    self.error(
-                        Diagnostic::error()
-                            .with_message("empty type signature")
-                            .with_labels(vec![Label::primary(file_id, span.clone())]),
-                    );
-                    return None;
-                }
-
-                // Lower each group: single item → recurse; multiple items → type application.
-                let lower_group = |this: &mut Self, group: Vec<&SExpr>| -> Option<TypeSig> {
-                    if group.len() == 1 {
-                        this.lower_type_sig(file_id, group[0])
+                let groups = self.split_type_arrow_groups(file_id, items, span.clone())?;
+                let lower_group = |this: &mut Self, group: &[SExpr]| -> Option<TypeSig> {
+                    if let [single] = group {
+                        this.lower_type_sig(file_id, single)
                     } else {
                         // First atom is the type constructor, rest are type arguments.
-                        let head = match group[0] {
+                        let head = match &group[0] {
                             SExpr::Atom(t)
                                 if matches!(
                                     t.kind,
@@ -321,7 +277,7 @@ impl Lowerer {
 
     /// Lower an `extern let` declaration.
     /// Syntax: (extern let name ~ (TypeSig) module/function)
-    ///      or (extern let name ~ (Unit -> ReturnType) module/function)  -- nullary
+    ///      or (extern let name ~ ({} -> ReturnType) module/function)  -- nullary
     fn lower_extern_let(
         &mut self,
         file_id: usize,
@@ -338,7 +294,7 @@ impl Lowerer {
                     .with_labels(vec![Label::primary(file_id, span.clone())])
                     .with_notes(vec![
                         "syntax: (extern let name ~ (Type -> Type) module/function)".into(),
-                        "syntax: (extern let name ~ (Unit -> ReturnType) module/function)".into(),
+                        "syntax: (extern let name ~ ({} -> ReturnType) module/function)".into(),
                     ]),
             );
             return None;
@@ -367,20 +323,22 @@ impl Lowerer {
                         .with_labels(vec![Label::primary(file_id, other.span())])
                         .with_notes(vec![
                             "syntax: (extern let name ~ (Type -> Type) module/function)".into(),
-                            "syntax: (extern let name ~ (Unit -> ReturnType) module/function)"
-                                .into(),
+                            "syntax: (extern let name ~ ({} -> ReturnType) module/function)".into(),
                         ]),
                 );
                 return None;
             }
         }
 
-        let raw_ty = self.lower_type_sig(file_id, &items[4])?;
-        let (is_nullary, ty) = match raw_ty {
-            TypeSig::Fun(arg, ret) if matches!(arg.as_ref(), TypeSig::Named(name) if name == "Unit") => {
-                (true, *ret)
+        let (is_nullary, ty) = match &items[4] {
+            SExpr::Round(parts, _)
+                if matches!(parts.as_slice(),
+                [SExpr::Curly(args, _), SExpr::Atom(arrow), _]
+                    if args.is_empty() && arrow.kind == TokenKind::ThinArrow) =>
+            {
+                (true, self.lower_type_sig(file_id, &parts[2])?)
             }
-            other => (false, other),
+            signature => (false, self.lower_type_sig(file_id, signature)?),
         };
 
         let erlang_target = match &items[5] {

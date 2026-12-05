@@ -141,7 +141,7 @@ fn find_top_level_definition_range_points_at_variant_constructor() {
 
 #[test]
 fn find_top_level_definition_range_points_at_record_type_name() {
-    let src = "(type Point [(:x ~ Int) (:y ~ Int)])\n";
+    let src = "(type Point [:x Int :y Int])\n";
     let start = src.find("Point").unwrap();
     let range = find_top_level_definition_range(Path::new("src/main.mond"), src, "Point").unwrap();
     assert_eq!(
@@ -209,11 +209,11 @@ fn symbol_at_resolves_imported_variant_constructor_pattern() {
     write_project_file(
         &root,
         "src/main.mond",
-        "(use result [Result])\n(let main {files}\n  (match files\n    (Ok values) ~> values\n    (Error err) ~> []))\n",
+        "(use result [Result])\n(let main {files}\n  (match files with\n    (Ok values) -> values\n    (Error err) -> []))\n",
     );
     let result_path = root.join("target/deps/result/src/lib.mond");
     let result_src = "(pub type ['a 'e] Result [(Ok ~ 'a) (Error ~ 'e)])\n";
-    let main_src = "(use result [Result])\n(let main {files}\n  (match files\n    (Ok values) ~> values\n    (Error err) ~> []))\n";
+    let main_src = "(use result [Result])\n(let main {files}\n  (match files with\n    (Ok values) -> values\n    (Error err) -> []))\n";
 
     let project = test_project(
         BTreeMap::from([(
@@ -351,7 +351,7 @@ fn definition_location_resolves_package_alias_imports_to_lib_module() {
 fn symbol_at_resolves_local_record_construct_type() {
     let root = unique_temp_root();
     write_project_file(&root, "bahn.toml", "[package]\nname = \"demo\"\n");
-    let main_src = "(type Point [(:x ~ Int) (:y ~ Int)])\n(let main {} (Point :x 10 :y 12))\n";
+    let main_src = "(type Point [:x Int :y Int])\n(let main {} (Point :x 10 :y 12))\n";
     let main_path = root.join("src/main.mond");
     write_project_file(&root, "src/main.mond", main_src);
 
@@ -408,8 +408,8 @@ fn symbol_at_resolves_top_level_call_site_with_underscores() {
 (use std/process)
 
 (type Point
-  [(:x ~ Int)
-   (:y ~ Int)])
+  [:x Int
+   :y Int])
 
 (let update_x {point new_x}
   (with point
@@ -418,9 +418,9 @@ fn symbol_at_resolves_top_level_call_site_with_underscores() {
 (let main {}
       (let [_ (process/spawn (f {} -> (io/println "h")))])
   (let [files (fs/read_directory ".")]
-    (match files
-      (Ok files) ~> (debug files)
-      (Error err) ~> (debug err)))
+    (match files with
+      (Ok files) -> (debug files)
+      (Error err) -> (debug err)))
   (let [my_point (Point :x 10 :y 12)]
     (debug my_point)
     (let [updated_point (update_x my_point 50)]
@@ -592,8 +592,8 @@ fn completion_context_detects_record_update_field_prefix() {
 fn local_names_at_offset_includes_let_match_and_lambda_bindings() {
     let src = "(let main {arg}\n\
                      (let [local 1]\n\
-                       (match local\n\
-                         value ~> (f {inner} -> (+ arg (+ local (+ value inner)))))))";
+                       (match local with\n\
+                         value -> (f {inner} -> (+ arg (+ local (+ value inner)))))))";
     let offset = src.find("inner").unwrap() + 2;
     let names = local_names_at_offset(Path::new("src/main.mond"), src, offset).unwrap();
     assert!(names.contains(&"arg".to_string()));
@@ -691,7 +691,7 @@ fn unqualified_completion_includes_local_type_names() {
         ModuleSource {
             name: "main".to_string(),
             path: PathBuf::from("src/main.mond"),
-            source: "(type Point [(:x ~ Int) (:y ~ Int)])\n\
+            source: "(type Point [:x Int :y Int])\n\
                          (let main {} Po)"
                 .to_string(),
         },
@@ -718,8 +718,8 @@ fn unqualified_completion_uses_curried_arrow_type_formatting() {
         ModuleSource {
             name: "main".to_string(),
             path: PathBuf::from("src/main.mond"),
-            source: "(type ContinuePayload [(:selector ~ Int)])\n\
-                         (type Initialised [(:selector ~ Int)])\n\
+            source: "(type ContinuePayload [:selector Int])\n\
+                         (type Initialised [:selector Int])\n\
                          (let read_selector {x} (:selector x))\n\
                          (let main {} (read_selector (ContinuePayload :selector 1)))"
                 .to_string(),
@@ -751,7 +751,7 @@ fn record_field_completion_suggests_fields_for_constructor() {
         ModuleSource {
             name: "main".to_string(),
             path: PathBuf::from("src/main.mond"),
-            source: "(type Point [(:x ~ Int) (:y ~ Int)])\n\
+            source: "(type Point [:x Int :y Int])\n\
                          (let main {} (Point :))"
                 .to_string(),
         },
@@ -782,7 +782,7 @@ fn record_field_completion_suggests_fields_for_with_update() {
         ModuleSource {
             name: "main".to_string(),
             path: PathBuf::from("src/main.mond"),
-            source: "(type Point [(:x ~ Int) (:y ~ Int)])\n\
+            source: "(type Point [:x Int :y Int])\n\
                          (let p (Point :x 1 :y 2))\n\
                          (let main {} (with p :))"
                 .to_string(),
@@ -912,7 +912,7 @@ fn use_import_list_completion_items_include_extern_types() {
 #[test]
 fn top_level_symbols_collect_functions_and_types() {
     let src = "(type Option [None])\n\
-                   (extern let inspect ~ (Unit -> String) io/format)\n\
+                   (extern let inspect ~ ({} -> String) io/format)\n\
                    (let main {} (inspect))";
     let symbols = top_level_symbols(Path::new("src/main.mond"), src).unwrap();
     let names: Vec<_> = symbols.into_iter().map(|symbol| symbol.name).collect();
@@ -1113,7 +1113,7 @@ fn local_symbol_at_resolves_let_binding_and_use() {
 
 #[test]
 fn local_symbol_at_resolves_match_binding() {
-    let src = "(let main {x}\n  (match x\n    value ~> (+ value 1)))";
+    let src = "(let main {x}\n  (match x with\n    value -> (+ value 1)))";
     let offset = src.rfind("value").unwrap();
     let symbol = local_symbol_at(Path::new("src/main.mond"), src, offset)
         .unwrap()
@@ -1121,6 +1121,17 @@ fn local_symbol_at_resolves_match_binding() {
     let def_start = src.find("value").unwrap();
     assert_eq!(symbol.name, "value");
     assert_eq!(symbol.def_range, def_start..def_start + "value".len());
+}
+
+#[test]
+fn local_symbol_at_resolves_list_tail_bound_by_nested_pattern() {
+    let src = "(let rest_of {xs} (match xs with [(| 0 1) | rest] -> [2 | rest] _ -> []))";
+    let def_start = src.find("rest]").unwrap();
+    let offset = src.rfind("rest]").unwrap();
+    let symbol = local_symbol_at(Path::new("src/main.mond"), src, offset)
+        .unwrap()
+        .unwrap();
+    assert_eq!(symbol.def_range, def_start..def_start + "rest".len());
 }
 
 #[test]

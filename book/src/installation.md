@@ -2,7 +2,7 @@
 
 Currently, the only way to install `Mond` is from source.
 
-`Mond`'s compiler is written in Rust. To install it, you'll need a `Rust` toolchain. To run `Mond` code, you'll need to install `erlang`, and to create a release you'll need `rebar3`.
+`Mond`'s compiler is written in Rust. To install it, you'll need a Rust toolchain. To run Mond code, install Erlang/OTP 29. To create a release, you'll also need `rebar3`.
 
 To install everything on Arch Linux, run the following:
 

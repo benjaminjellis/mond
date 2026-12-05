@@ -1186,6 +1186,7 @@ fn lower_call(
     // ((f a) b) -> f(a, b)
     // This keeps recursive calls on the direct N-arity path for BEAM TCO.
     if let Some((name, flattened_args)) = flatten_call_chain(func, args)
+        && !renames.contains_key(name)
         && ctx.fn_names.contains(name)
     {
         let mond_arity = ctx.fn_arities.get(name).copied().unwrap_or(0);
@@ -1198,7 +1199,9 @@ fn lower_call(
         }
     }
 
-    if let ast::Expr::Variable(name, _) = func {
+    if let ast::Expr::Variable(name, _) = func
+        && !renames.contains_key(name)
+    {
         // Constructor application: Ok x / option/Some x -> {ok, X}
         if let Some(&arity) = ctx.constructors.get(name.as_str())
             && arity > 0

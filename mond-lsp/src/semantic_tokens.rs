@@ -225,15 +225,18 @@ impl TokenCollector {
             } => {
                 self.collect_expr(source, value, locals);
                 let mut inner = locals.clone();
-                self.push(
-                    source,
-                    name_span.start,
-                    name_span.end,
-                    TOKEN_TYPE_VARIABLE,
-                    MOD_DECLARATION,
-                    20,
-                );
-                inner.insert(name.clone(), LocalKind::Local);
+                // Sequencing lowers to discard bindings whose spans cover whole expressions.
+                if name != "_" {
+                    self.push(
+                        source,
+                        name_span.start,
+                        name_span.end,
+                        TOKEN_TYPE_VARIABLE,
+                        MOD_DECLARATION,
+                        20,
+                    );
+                    inner.insert(name.clone(), LocalKind::Local);
+                }
                 self.collect_expr(source, body, &inner);
             }
             Expr::If {
@@ -622,6 +625,33 @@ mod tests {
             ));
         }
         out
+    }
+
+    #[test]
+    fn sequences_do_not_emit_tokens_for_generated_bindings() {
+        for src in [
+            "(let main {} (debug 1) 2)",
+            "(let main {} (do (debug 1) 2))",
+            "(let main {} (let [x 1] (debug x) x))",
+            "(let main {} (f {x} -> (debug x) x))",
+        ] {
+            let tokens = compute_semantic_tokens_full(Path::new("src/main.mond"), src, &[])
+                .expect("semantic tokens");
+            let decoded = decode(&tokens.data);
+            for token in &decoded {
+                let text = &src[token.1 as usize..(token.1 + token.2) as usize];
+                assert!(
+                    text.chars().all(|ch| ch.is_alphanumeric() || ch == '_'),
+                    "unexpected semantic token {text:?} in {src}"
+                );
+            }
+            for pair in decoded.windows(2) {
+                assert!(
+                    pair[0].1 + pair[0].2 <= pair[1].1,
+                    "overlapping tokens in {src}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -2123,3 +2123,17 @@ fn reject_wrong_constructor_arg_type() {
     let result = check(src);
     assert!(result.is_err(), "expected type error: Bool used with +");
 }
+
+#[test]
+fn invalid_expression_compositions_are_type_errors() {
+    for expression in [
+        "(+ 1 (if True 2 False))",
+        "(+ 1 (match 0 with 0 -> 2 _ -> False))",
+        "((do () 42) 1)",
+        "(do (let [x 1] x) x)",
+        "(if (do () 1) 2 3)",
+    ] {
+        let source = format!("(let main {{}} {expression})");
+        assert!(check(&source).is_err(), "{source}");
+    }
+}

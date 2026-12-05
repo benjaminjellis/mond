@@ -66,9 +66,7 @@ fn is_mond_file(path: &Path) -> bool {
 fn external_module_name_for_path(path: &Path) -> String {
     let module_name = module_name_for_path(path);
     if module_name == "lib" {
-        external_package_name_for_module_path(path)
-            .unwrap_or("lib")
-            .to_string()
+        external_package_name_for_module_path(path).unwrap_or_else(|| "lib".to_string())
     } else {
         module_name
     }
@@ -100,21 +98,50 @@ fn collect_mond_paths_from_dir(dir: &Path, paths: &mut Vec<PathBuf>) {
     }
 }
 
+// Follow local dependencies relative to their declaring manifest. Cached Git
+// packages remain discoverable even before a manifest has been saved in the editor.
+fn dependency_directories(root: &Path) -> Vec<PathBuf> {
+    let canonical_root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut seen = HashSet::from([canonical_root.clone()]);
+    let mut pending = vec![canonical_root];
+    let mut dependencies = Vec::new();
+    while let Some(package) = pending.pop() {
+        let mut candidates = Vec::new();
+        if let Ok(source) = fs::read_to_string(package.join("bahn.toml"))
+            && let Ok(manifest) = toml::from_str::<toml::Value>(&source)
+            && let Some(deps) = manifest.get("dependencies").and_then(toml::Value::as_table)
+        {
+            for spec in deps.values() {
+                if let Some(path) = spec.get("path").and_then(toml::Value::as_str) {
+                    candidates.push(package.join(path));
+                }
+            }
+        }
+        if let Ok(entries) = fs::read_dir(package.join("target/deps")) {
+            candidates.extend(entries.flatten().map(|entry| entry.path()));
+        }
+        candidates.sort();
+        for candidate in candidates {
+            if let Ok(path) = fs::canonicalize(candidate)
+                && path.is_dir()
+                && seen.insert(path.clone())
+            {
+                dependencies.push(path.clone());
+                pending.push(path);
+            }
+        }
+    }
+    dependencies
+}
+
 fn disk_module_paths(root: &Path, kind: ModuleSetKind) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     match kind {
         ModuleSetKind::Src => collect_mond_paths_from_dir(&root.join("src"), &mut paths),
         ModuleSetKind::Test => collect_mond_paths_from_dir(&root.join("tests"), &mut paths),
         ModuleSetKind::External => {
-            let deps_root = root.join("target").join("deps");
-            let Ok(entries) = fs::read_dir(&deps_root) else {
-                return paths;
-            };
-            for entry in entries.flatten() {
-                let dep_dir = entry.path();
-                if dep_dir.is_dir() {
-                    collect_mond_paths_from_dir(&dep_dir.join("src"), &mut paths);
-                }
+            for dep_dir in dependency_directories(root) {
+                collect_mond_paths_from_dir(&dep_dir.join("src"), &mut paths);
             }
         }
     }
@@ -129,6 +156,13 @@ fn path_kind(root: &Path, path: &Path) -> Option<ModuleSetKind> {
         return Some(ModuleSetKind::Test);
     }
     if path.starts_with(root.join("target").join("deps")) && is_mond_file(path) {
+        return Some(ModuleSetKind::External);
+    }
+    if is_mond_file(path)
+        && dependency_directories(root)
+            .iter()
+            .any(|dep| path.starts_with(dep.join("src")))
+    {
         return Some(ModuleSetKind::External);
     }
     None
@@ -599,6 +633,7 @@ pub(crate) fn refresh_workspace_paths(
     for path in paths {
         if path == &root.join("bahn.toml") {
             changed |= refresh_manifest(&mut workspace, root);
+            changed |= refresh_disk_modules(&mut workspace, root, ModuleSetKind::External);
             result.force_full_reconcile = true;
             continue;
         }
@@ -786,7 +821,12 @@ impl Project {
                 workspace_state.seeded = true;
             } else {
                 let mut changed = reconcile_open_overlays(&mut workspace_state, &root, &overlays);
-                if !watched_files_registered {
+                // Editors may not watch path dependencies outside the workspace.
+                if !watched_files_registered
+                    || dependency_directories(&root)
+                        .iter()
+                        .any(|dep| !dep.starts_with(root.join("target/deps")))
+                {
                     changed |= refresh_manifest(&mut workspace_state, &root);
                     if let Some(path) = focus_path.as_deref() {
                         changed |= refresh_disk_module_path(&mut workspace_state, &root, path);
@@ -1465,7 +1505,9 @@ impl Project {
         modules.extend(
             self.external_modules
                 .values()
-                .filter(|module| external_package_name_for_module_path(&module.path) == Some(root))
+                .filter(|module| {
+                    external_package_name_for_module_path(&module.path).as_deref() == Some(root)
+                })
                 .filter(|module| module.name != root)
                 .map(|module| module.name.clone()),
         );

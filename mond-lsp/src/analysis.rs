@@ -223,7 +223,7 @@ pub(super) fn load_external_analysis_modules(
     let mut package_sources: BTreeMap<Option<String>, Vec<(String, String)>> = BTreeMap::new();
 
     for module in external_modules.values() {
-        let package_name = external_package_name_for_module_path(&module.path).map(str::to_string);
+        let package_name = external_package_name_for_module_path(&module.path);
         package_sources
             .entry(package_name)
             .or_default()
@@ -722,14 +722,15 @@ pub(super) fn enclosing_round_list_start(source: &str, offset: usize) -> Option<
     None
 }
 
-pub(super) fn external_package_name_for_module_path(path: &Path) -> Option<&str> {
-    path.ancestors().find_map(|ancestor| {
+pub(super) fn external_package_name_for_module_path(path: &Path) -> Option<String> {
+    let cached_name = path.ancestors().find_map(|ancestor| {
         let parent = ancestor.parent()?;
         if parent.file_name()? != std::ffi::OsStr::new("deps") {
             return None;
         }
-        ancestor.file_name()?.to_str()
-    })
+        ancestor.file_name()?.to_str().map(str::to_string)
+    });
+    cached_name.or_else(|| package_name_from_manifest(find_project_root(path).as_deref()))
 }
 
 pub(super) fn use_import_list_module_at(source: &str, offset: usize) -> Option<String> {

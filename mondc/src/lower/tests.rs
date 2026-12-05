@@ -1908,3 +1908,25 @@ fn rejects_legacy_match_and_malformed_list_tails() {
         );
     }
 }
+
+#[test]
+fn nested_function_declarations_are_rejected() {
+    for expression in [
+        "(let nested {x} x)",
+        "(do () (let nested {x} x))",
+        "(let [value (let nested {x} x)] value)",
+        "(if true (let nested {x} x) (f {x} -> x))",
+    ] {
+        let source = format!("(let main {{}} {expression})");
+        let (mut lowerer, file_id, sexprs) = setup(&source);
+        lowerer.lower_file(file_id, &sexprs);
+        assert!(
+            lowerer
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.message
+                    == "named function declarations are only allowed at module level"),
+            "{source}"
+        );
+    }
+}

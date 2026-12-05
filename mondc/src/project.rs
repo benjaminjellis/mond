@@ -227,32 +227,6 @@ fn find_public_type_decl(
     Some(first)
 }
 
-// Field metadata is usable independently of constructor visibility.
-fn import_record_fields(
-    type_decl: &crate::ast::TypeDecl,
-    aliases: &HashMap<String, String>,
-    schemes: &mut crate::typecheck::TypeEnv,
-    indices: &mut HashMap<(String, String), usize>,
-) {
-    let crate::ast::TypeDecl::Record { name, fields, .. } = type_decl else {
-        return;
-    };
-    for (key, scheme) in crate::typecheck::constructor_schemes_with_aliases(type_decl, aliases) {
-        if let Some(prefix) = key.strip_suffix(':') {
-            if prefix.contains(':') {
-                schemes.insert(key, scheme);
-            } else {
-                schemes.entry(key).or_insert(scheme);
-            }
-        }
-    }
-    let canonical_name = aliases.get(name).unwrap_or(name);
-    for (i, (field, _)) in fields.iter().enumerate() {
-        indices.insert((name.clone(), field.clone()), i + 2);
-        indices.insert((canonical_name.clone(), field.clone()), i + 2);
-    }
-}
-
 pub fn build_project_analysis(
     external_mods: &[(String, String, String)],
     src_module_sources: &[(String, String)],
@@ -645,13 +619,35 @@ pub fn resolve_imports_for_source(
                 }
             }
 
+            // Field accessors (for example `:value`) should remain usable when a module is
+            // referenced, even if constructors require explicit unqualified type import.
             for type_decl in type_decls {
-                import_record_fields(
-                    type_decl,
-                    &qualified_type_aliases_for_module,
-                    &mut imported_schemes,
-                    &mut imported_field_indices,
-                );
+                if matches!(type_decl, crate::ast::TypeDecl::Record { .. }) {
+                    let accessor_schemes = crate::typecheck::constructor_schemes_with_aliases(
+                        type_decl,
+                        &qualified_type_aliases_for_module,
+                    );
+                    for (name, scheme) in accessor_schemes {
+                        if !name.starts_with(':') {
+                            continue;
+                        }
+                        if name[1..].contains(':') {
+                            imported_schemes.insert(name, scheme);
+                        } else {
+                            imported_schemes.entry(name).or_insert(scheme);
+                        }
+                    }
+                    if let crate::ast::TypeDecl::Record { fields, .. } = type_decl {
+                        let local_name = type_decl_name(type_decl).to_string();
+                        let qualified_name = format!("{mod_name}/{local_name}");
+                        for (i, (field_name, _)) in fields.iter().enumerate() {
+                            imported_field_indices
+                                .insert((local_name.clone(), field_name.clone()), i + 2);
+                            imported_field_indices
+                                .insert((qualified_name.clone(), field_name.clone()), i + 2);
+                        }
+                    }
+                }
             }
 
             match &unqualified {
@@ -765,49 +761,26 @@ pub fn resolve_imports_for_source(
         }
     }
 
-    let mut referenced_type_names = HashSet::new();
+    let mut referenced_debug_type_names = HashSet::new();
     for scheme in imported_schemes.values() {
-        collect_type_names_in_scheme(scheme, &mut referenced_type_names);
+        collect_type_names_in_scheme(scheme, &mut referenced_debug_type_names);
     }
-    let mut pending: BTreeSet<_> = referenced_type_names.into_iter().collect();
-    let mut visited = HashSet::new();
-    while let Some(type_name) = pending.pop_first() {
+    for type_name in referenced_debug_type_names {
         let Some((module_name, type_decl)) = find_public_type_decl(project, &type_name) else {
             continue;
         };
         let local_name = type_decl_name(&type_decl).to_string();
-        let key = (module_name.clone(), local_name.clone());
-        if !visited.insert(key.clone()) {
-            continue;
-        }
-        let aliases = module_type_aliases(
-            &module_name,
-            &project.module_type_decls,
-            &project.module_extern_types,
-        );
-        let canonical_decl =
-            clone_type_decl_with_name(&type_decl, format!("{module_name}/{local_name}"), &aliases);
-        // Walk public field/payload types without bringing their constructors into scope.
-        for scheme in
-            crate::typecheck::constructor_schemes_with_aliases(&canonical_decl, &aliases).values()
-        {
-            let mut names = HashSet::new();
-            collect_type_names_in_scheme(scheme, &mut names);
-            pending.extend(names);
-        }
-        if imported_debug_type_keys.insert(key.clone()) {
-            debug_type_decls.push(canonical_decl.clone());
-        }
-        if matches!(canonical_decl, crate::ast::TypeDecl::Record { .. })
-            && imported_qualified_type_keys.insert(key)
-        {
-            import_record_fields(
-                &canonical_decl,
-                &aliases,
-                &mut imported_schemes,
-                &mut imported_field_indices,
+        if imported_debug_type_keys.insert((module_name.clone(), local_name.clone())) {
+            let aliases = module_type_aliases(
+                &module_name,
+                &project.module_type_decls,
+                &project.module_extern_types,
             );
-            imported_type_decls.push(canonical_decl);
+            debug_type_decls.push(clone_type_decl_with_name(
+                &type_decl,
+                format!("{module_name}/{local_name}"),
+                &aliases,
+            ));
         }
     }
 

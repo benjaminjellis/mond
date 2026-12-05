@@ -1532,48 +1532,6 @@ mod tests {
     }
 
     #[test]
-    fn build_and_run_record_fields_through_public_api() {
-        let root = unique_temp_root();
-        let project_dir = root.join("app");
-        std::fs::create_dir_all(project_dir.join("src")).unwrap();
-        let mut manifest = crate::manifest::create_new_manifest("app".into());
-        manifest.dependencies.clear();
-        crate::manifest::write_manifest(&manifest, &project_dir.join(crate::MANIFEST_NAME))
-            .unwrap();
-        for (name, source) in [
-            (
-                "model",
-                r#"
-(pub type ['a] Request [:id Int :body 'a])
-(pub type ['a] Response [:body 'a :status Int])
-(pub let request {} (Request :id 7 :body "hello"))
-(pub let text {body} (Response :body body :status 200))
-"#,
-            ),
-            (
-                "api",
-                r#"
-(use model)
-(pub let serve {handler} (handler (model/request)))
-(pub let text {body} (model/text body))
-"#,
-            ),
-            (
-                "main",
-                r#"
-(use api)
-(let echo {req} (let [body (:body req)] (api/text body)))
-(let main {} (debug (:body (api/serve echo))))
-"#,
-            ),
-        ] {
-            std::fs::write(project_dir.join("src").join(format!("{name}.mond")), source).unwrap();
-        }
-        assert_eq!(compile_and_run_main(&project_dir), "\"hello\"\n");
-        cleanup_temp_root(&root);
-    }
-
-    #[test]
     fn build_and_run_expression_composition() {
         let root = unique_temp_root();
         let project_dir = root.join("app");

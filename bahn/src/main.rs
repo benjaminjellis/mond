@@ -1,3 +1,4 @@
+mod add;
 mod build;
 mod clean;
 mod compile_flow;
@@ -16,7 +17,7 @@ use std::path::{Path, PathBuf};
 use clap::{Parser, Subcommand};
 
 pub(crate) const STD_GIT_URL: &str = "https://github.com/benjaminjellis/mond-std.git";
-pub(crate) const STD_GIT_TAG: &str = "0.0.11";
+pub(crate) const STD_GIT_TAG: &str = "0.0.12";
 pub(crate) const MANIFEST_NAME: &str = "bahn.toml";
 pub(crate) const LOCKFILE_NAME: &str = "bahn.lock";
 pub(crate) const TARGET_DIR: &str = "target";
@@ -47,6 +48,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Add a dependency to bahn.toml (fetched on the next build or test)
+    Add(add::Args),
     /// Run the current binary project
     Run,
     /// Test the current project
@@ -79,6 +82,10 @@ fn main() -> eyre::Result<()> {
 
     let root = Path::new(".");
     match cli.command {
+        Commands::Add(args) => {
+            let _target_lock = utils::acquire_project_target_lock(root)?;
+            add::add(root, args)?;
+        }
         Commands::Build => {
             let _target_lock = utils::acquire_project_target_lock(root)?;
             utils::run_async(build::build(root, false))?;

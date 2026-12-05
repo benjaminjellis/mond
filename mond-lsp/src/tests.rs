@@ -1617,3 +1617,57 @@ fn collect_local_occurrences_respects_shadowing() {
     assert_eq!(let_refs, 2);
     assert_eq!(lambda_refs, 2);
 }
+
+#[test]
+fn project_loads_path_dependencies_and_refreshes_manifest_changes() {
+    let root = unique_temp_root();
+    let app = root.join("app");
+    write_project_file(&app, "bahn.toml", "[package]\nname = 'demo'\n");
+    write_project_file(
+        &app,
+        "src/main.mond",
+        "(use jupiter)\n(let main {} (jupiter/value))\n",
+    );
+    // Directory names deliberately differ from package names.
+    write_project_file(
+        &root,
+        "server/bahn.toml",
+        "[package]\nname = 'jupiter'\n[dependencies]\nhelper = { path = '../utility' }\n",
+    );
+    write_project_file(
+        &root,
+        "server/src/lib.mond",
+        "(use helper)\n(pub let value {} (helper/number))\n",
+    );
+    write_project_file(
+        &root,
+        "utility/bahn.toml",
+        "[package]\nname = 'helper'\n[dependencies]\ncycle = { path = '../server' }\n",
+    );
+    write_project_file(&root, "utility/src/lib.mond", "(pub let number {} 42)\n");
+    let state = Arc::new(Mutex::new(ServerState::default()));
+    state.lock().unwrap().watched_files_registered = true;
+    let uri = Url::from_file_path(app.join("src/main.mond")).unwrap();
+    let initial = Project::load(Some(&app), &state, &uri).unwrap();
+    assert!(!initial.external_modules.contains_key("jupiter"));
+    write_project_file(
+        &app,
+        "bahn.toml",
+        "[package]\nname = 'demo'\n[dependencies]\njupiter = { path = '../server' }\n",
+    );
+    refresh_workspace_path(Some(&app), &state, &app.join("bahn.toml")).unwrap();
+    let project = Project::load(Some(&app), &state, &uri).unwrap();
+    assert!(project.external_modules.contains_key("jupiter"));
+    assert!(project.external_modules.contains_key("helper"));
+    assert!(project.analysis.module_exports["jupiter"].contains(&"value".to_string()));
+    assert!(project.analysis.module_exports["helper"].contains(&"number".to_string()));
+    write_project_file(&root, "server/src/extra.mond", "(pub let extra {} 1)\n");
+    refresh_workspace_path(Some(&app), &state, &root.join("server/src/extra.mond")).unwrap();
+    let project = Project::load(Some(&app), &state, &uri).unwrap();
+    assert!(project.external_modules.contains_key("extra"));
+    write_project_file(&app, "bahn.toml", "[package]\nname = 'demo'\n");
+    refresh_workspace_path(Some(&app), &state, &app.join("bahn.toml")).unwrap();
+    let project = Project::load(Some(&app), &state, &uri).unwrap();
+    assert!(!project.external_modules.contains_key("jupiter"));
+    fs::remove_dir_all(root).unwrap();
+}

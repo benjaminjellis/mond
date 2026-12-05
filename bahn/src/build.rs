@@ -1532,6 +1532,51 @@ mod tests {
     }
 
     #[test]
+    fn build_and_run_expression_composition() {
+        let root = unique_temp_root();
+        let project_dir = root.join("app");
+        std::fs::create_dir_all(project_dir.join("src")).expect("create src dir");
+        let mut manifest = crate::manifest::create_new_manifest("app".to_string());
+        manifest.dependencies.clear();
+        crate::manifest::write_manifest(&manifest, &project_dir.join(crate::MANIFEST_NAME))
+            .expect("write manifest");
+        std::fs::write(
+            project_dir.join("src/main.mond"),
+            r#"(type Point [:x Int :y Int])
+(let add {x y} (+ x y))
+(let mark {x} (debug x) x)
+(let countdown {n total}
+  (if (= n 0) total (do () (countdown (- n 1) (+ total 1)))))
+(let main {}
+  (debug ((if True (f {x} -> (+ x 1)) (f {x} -> x)) 41))
+  (debug ((match 0 with 0 -> (f {x} -> (* x 2)) _ -> (f {x} -> x)) 21))
+  (debug ((do (debug 1) (f {x} -> (debug 3) (f {y} -> (+ x y)))) (mark 2) (mark 4)))
+  (debug (add (mark 5) (mark 6)))
+  (debug ((add (mark 7)) (mark 8)))
+  (debug (let [add (f {x y} -> (- x y))] (add 10 3)))
+  (debug (let [add (f {x y} -> (- x y))] ((add 10) 3)))
+  (debug (let [x 10 get (f {} -> x)] (let [x 20] (+ (get) x))))
+  (debug [(let [x 1] (+ x 1)) (do () 3) | (if True [4] [])])
+  (debug (:x (with (Point :x (let [x 4] x) :y (do () 5)) :x (do () 6))))
+  (debug (if (do () True) (do (debug 9) 10) (mark 999)))
+  (debug (and False (do (debug 999) True)))
+  (debug (or True (do (debug 999) False)))
+  (debug (match (mark 11) with
+    _ if (do (debug 12) False) -> (mark 999)
+    x if (= x 11) -> (do (debug 13) x)
+    _ -> (mark 999)))
+  (debug (countdown 100000 0)))"#,
+        )
+        .expect("write main module");
+        let stdout = compile_and_run_main(&project_dir);
+        assert_eq!(
+            stdout,
+            "42\n42\n1\n2\n3\n4\n6\n5\n6\n11\n7\n8\n15\n7\n7\n30\n[2 3 4]\n6\n9\n10\nFalse\nTrue\n11\n12\n13\n11\n100000\n"
+        );
+        cleanup_temp_root(&root);
+    }
+
+    #[test]
     fn build_and_run_debug_prints_mond_values() {
         let root = unique_temp_root();
         std::fs::create_dir_all(&root).expect("create temp root");

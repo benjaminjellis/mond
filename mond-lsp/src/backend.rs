@@ -21,7 +21,7 @@ use tower_lsp::{
         HoverParams, InitializeParams, InitializeResult, InitializedParams, Location, MarkedString,
         MarkupContent, MarkupKind, MessageType, OneOf, ParameterInformation, ParameterLabel,
         Position, ReferenceParams, Registration, RenameParams, SemanticTokensParams,
-        SemanticTokensResult, ServerCapabilities, SignatureHelp, SignatureHelpParams,
+        SemanticTokensResult, ServerCapabilities, ServerInfo, SignatureHelp, SignatureHelpParams,
         SignatureHelpTriggerKind, SignatureInformation, SymbolInformation,
         TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions,
         TextDocumentSyncSaveOptions, TextEdit, Url, WorkspaceEdit, WorkspaceSymbolParams,
@@ -839,6 +839,10 @@ impl LanguageServer for Backend {
             .unwrap()
             .watched_files_dynamic_registration = watched_files_dynamic_registration;
         Ok(InitializeResult {
+            server_info: Some(ServerInfo {
+                name: "mond-lsp".to_string(),
+                version: Some(env!("CARGO_PKG_VERSION").to_string()),
+            }),
             capabilities: ServerCapabilities {
                 text_document_sync: Some(TextDocumentSyncCapability::Options(
                     TextDocumentSyncOptions {
@@ -869,7 +873,6 @@ impl LanguageServer for Backend {
                 semantic_tokens_provider: Some(semantic_tokens_capabilities()),
                 ..ServerCapabilities::default()
             },
-            ..InitializeResult::default()
         })
     }
 

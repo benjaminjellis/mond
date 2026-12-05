@@ -57,6 +57,17 @@ mod tests {
         std::env::temp_dir().join(format!("mond-new-test-{}-{nanos}", std::process::id()))
     }
 
+    fn assert_default_std(project_dir: &Path) {
+        let manifest = manifest::read_manifest(project_dir.to_path_buf()).expect("read manifest");
+        assert_eq!(
+            manifest.dependencies.get("std"),
+            Some(&manifest::DependencySpec::Git {
+                git: crate::STD_GIT_URL.to_string(),
+                reference: manifest::GitReference::Tag(crate::STD_GIT_TAG.to_string()),
+            })
+        );
+    }
+
     #[test]
     fn create_new_lib_project_creates_tests_dir() {
         let root = unique_temp_root();
@@ -66,6 +77,7 @@ mod tests {
         create_new_project(&project_name, &root, true).expect("create project");
 
         let project_dir = root.join(project_name);
+        assert_default_std(&project_dir);
         assert!(project_dir.join("tests").is_dir());
         assert!(project_dir.join("src").join(LIB_ROOT).is_file());
         assert!(project_dir.join(".gitignore").is_file());
@@ -82,6 +94,7 @@ mod tests {
         create_new_project(&project_name, &root, false).expect("create project");
 
         let project_dir = root.join(project_name);
+        assert_default_std(&project_dir);
         assert!(project_dir.join("tests").is_dir());
         assert!(project_dir.join("src").join(BIN_ENTRY_POINT).is_file());
         assert!(project_dir.join(".gitignore").is_file());

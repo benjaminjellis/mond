@@ -114,6 +114,17 @@ impl Lowerer {
                 if let SExpr::Atom(token) = &items[0] {
                     match &token.kind {
                         TokenKind::Let => {
+                            if matches!(items.get(1), Some(SExpr::Atom(_))) {
+                                self.error(
+                                    Diagnostic::error()
+                                        .with_message("named function declarations are only allowed at module level")
+                                        .with_labels(vec![Label::primary(file_id, span.clone())])
+                                        .with_notes(vec![
+                                            "use a locally bound lambda: (let [name (f {args} -> body)] ...)".into(),
+                                        ]),
+                                );
+                                return None;
+                            }
                             return self.lower_let(file_id, items, span.clone(), false);
                         }
                         TokenKind::LetBind => {

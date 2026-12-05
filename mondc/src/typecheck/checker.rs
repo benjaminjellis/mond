@@ -1353,6 +1353,9 @@ impl TypeChecker {
             }
 
             Expr::RecordConstruct { name, fields, span } => {
+                if !env.contains_key(name) {
+                    return Err(TypeError::UnboundVariable(name.clone(), span.clone()));
+                }
                 // When we know the record declaration, enforce named-field construction rules:
                 // - all declared fields must be present
                 // - no unknown fields

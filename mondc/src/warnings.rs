@@ -1883,6 +1883,51 @@ pub(crate) fn unused_type_spans(
     unused
 }
 
+pub(crate) fn repeated_import_diagnostics(
+    decls: &[ast::Declaration],
+    file_id: usize,
+) -> Vec<Diagnostic<usize>> {
+    let mut first_imports = HashMap::new();
+    let mut diagnostics = Vec::new();
+
+    for decl in decls {
+        let ast::Declaration::Use {
+            path,
+            unqualified,
+            is_pub,
+            span,
+        } = decl
+        else {
+            continue;
+        };
+        match first_imports.entry((path, unqualified, is_pub)) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(span);
+            }
+            std::collections::hash_map::Entry::Occupied(entry) => {
+                let (namespace, module) = path;
+                let path = if namespace.is_empty() {
+                    module.clone()
+                } else {
+                    format!("{namespace}/{module}")
+                };
+                diagnostics.push(
+                    Diagnostic::warning()
+                        .with_message(format!("repeated import `{path}`"))
+                        .with_labels(vec![
+                            Label::primary(file_id, span.clone())
+                                .with_message("this import is repeated here"),
+                            Label::secondary(file_id, (*entry.get()).clone())
+                                .with_message("first imported here"),
+                        ]),
+                );
+            }
+        }
+    }
+
+    diagnostics
+}
+
 pub(crate) fn unused_unqualified_import_diagnostics(
     decls: &[ast::Declaration],
     file_id: usize,

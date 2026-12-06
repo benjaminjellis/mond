@@ -1173,6 +1173,35 @@ fn project_diagnostics_include_non_focused_module() {
 }
 
 #[test]
+fn project_diagnostics_warn_on_repeated_import() {
+    let main = ModuleSource {
+        name: "main".into(),
+        path: PathBuf::from("src/main.mond"),
+        source: "(use helper)\n(use helper)\n(let main {} (helper/value))".into(),
+    };
+    let helper = ModuleSource {
+        name: "helper".into(),
+        path: PathBuf::from("src/helper.mond"),
+        source: "(pub let value {} 1)".into(),
+    };
+    let src_modules = BTreeMap::from([
+        (main.name.clone(), main.clone()),
+        (helper.name.clone(), helper),
+    ]);
+    let project = test_project(BTreeMap::new(), src_modules, BTreeMap::new(), None);
+
+    let diagnostics = project
+        .diagnostics_for_document(&main)
+        .expect("diagnostics");
+    let repeated = diagnostics
+        .iter()
+        .find(|diag| diag.message == "repeated import `helper`")
+        .expect("repeated import warning");
+    assert_eq!(repeated.severity, Some(DiagnosticSeverity::WARNING));
+    assert_eq!(repeated.range.start, Position::new(1, 0));
+}
+
+#[test]
 fn fast_diagnostics_filter_out_warning_level_flicker() {
     let source = "(use std/result [Result])\n(let main {} ())";
     let diagnostics = Project::fast_diagnostics_for_source(Path::new("src/main.mond"), source);

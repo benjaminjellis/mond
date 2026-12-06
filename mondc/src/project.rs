@@ -15,6 +15,24 @@ pub struct ProjectAnalysis {
     pub module_aliases: HashMap<String, String>,
 }
 
+impl ProjectAnalysis {
+    fn new() -> Self {
+        Self {
+            module_exports: HashMap::new(),
+            module_type_decls: HashMap::new(),
+            module_all_type_decls: HashMap::new(),
+            module_private_record_types: HashMap::new(),
+            module_extern_types: HashMap::new(),
+            all_module_schemes: HashMap::new(),
+            module_aliases: HashMap::new(),
+        }
+    }
+
+    fn set_module_aliases(&mut self, module_aliases: HashMap<String, String>) {
+        self.module_aliases = module_aliases
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ResolvedImports {
     pub imports: HashMap<String, String>,
@@ -272,47 +290,64 @@ pub fn build_project_analysis_with_modules_and_package(
     src_module_sources: &[(String, String)],
     package_name: Option<&str>,
 ) -> Result<ProjectAnalysis, String> {
-    let mut module_exports = HashMap::new();
-    let mut module_type_decls = HashMap::new();
-    let mut module_all_type_decls = HashMap::new();
-    let mut module_private_record_types = HashMap::new();
-    let mut module_extern_types = HashMap::new();
+    let mut analysis = ProjectAnalysis::new();
+    analysis.set_module_aliases(
+        external_mods
+            .iter()
+            .map(|(name, erlang_name, _)| (name.clone(), erlang_name.clone()))
+            .collect(),
+    );
 
-    for (user_name, _, source) in external_mods {
-        module_exports.insert(user_name.clone(), crate::exported_names(source));
-        module_type_decls.insert(user_name.clone(), crate::exported_type_decls(source));
-        module_all_type_decls.insert(user_name.clone(), crate::query::all_type_decls(source));
-        module_private_record_types.insert(
-            user_name.clone(),
-            crate::query::private_record_type_names(source),
-        );
-        module_extern_types.insert(user_name.clone(), crate::exported_extern_types(source));
-    }
-    for (module_name, source) in src_module_sources {
-        module_exports.insert(module_name.clone(), crate::exported_names(source));
-        module_type_decls.insert(module_name.clone(), crate::exported_type_decls(source));
-        module_all_type_decls.insert(module_name.clone(), crate::query::all_type_decls(source));
-        module_private_record_types.insert(
-            module_name.clone(),
-            crate::query::private_record_type_names(source),
-        );
-        module_extern_types.insert(module_name.clone(), crate::exported_extern_types(source));
-    }
-
-    let mut module_aliases: HashMap<String, String> = external_mods
+    let modules = external_mods
         .iter()
-        .map(|(user_name, erlang_name, _)| (user_name.clone(), erlang_name.clone()))
-        .collect();
+        .map(|(name, _, source)| (name, source))
+        .chain(
+            src_module_sources
+                .iter()
+                .map(|(name, source)| (name, source)),
+        );
 
-    apply_package_root_alias_to_metadata(
-        &mut module_exports,
-        &mut module_type_decls,
-        &mut module_all_type_decls,
-        &mut module_private_record_types,
-        &mut module_extern_types,
-        &mut module_aliases,
-        package_name,
-    )?;
+    for (name, source) in modules {
+        let decls = crate::query::parse_module_decls(source);
+        analysis.module_exports.insert(
+            name.clone(),
+            crate::query::exported_names_from_decls(&decls),
+        );
+        analysis.module_type_decls.insert(
+            name.clone(),
+            crate::query::exported_type_decls_from_decls(&decls),
+        );
+        analysis.module_extern_types.insert(
+            name.clone(),
+            crate::query::exported_extern_types_from_decls(&decls),
+        );
+        let all_type_decls: Vec<_> = decls
+            .into_iter()
+            .filter_map(|decl| match decl {
+                crate::ast::Declaration::Type(type_decl) => Some(type_decl),
+                _ => None,
+            })
+            .collect();
+        let private_record_types = all_type_decls
+            .iter()
+            .filter_map(|decl| match decl {
+                crate::ast::TypeDecl::Record {
+                    name,
+                    is_pub: false,
+                    ..
+                } => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        analysis
+            .module_all_type_decls
+            .insert(name.clone(), all_type_decls);
+        analysis
+            .module_private_record_types
+            .insert(name.clone(), private_record_types);
+    }
+
+    apply_package_root_alias_to_metadata(&mut analysis, package_name)?;
 
     let mut src_module_sources_for_inference = src_module_sources.to_vec();
     if let Some(package_name) = package_name
@@ -329,84 +364,51 @@ pub fn build_project_analysis_with_modules_and_package(
         src_module_sources_for_inference.push((package_name.to_string(), lib_source.clone()));
     }
 
-    let mut all_module_schemes: HashMap<String, crate::typecheck::TypeEnv> = HashMap::new();
-    for (user_name, _, source) in external_mods {
-        let imports = resolve_imports_for_source(
-            source,
-            &module_exports,
-            &ProjectAnalysis {
-                module_exports: module_exports.clone(),
-                module_type_decls: module_type_decls.clone(),
-                module_all_type_decls: module_all_type_decls.clone(),
-                module_private_record_types: module_private_record_types.clone(),
-                module_extern_types: module_extern_types.clone(),
-                all_module_schemes: all_module_schemes.clone(),
-                module_aliases: module_aliases.clone(),
-            },
-        );
-        let schemes = crate::infer_module_exports(
-            user_name,
-            source,
-            imports.imports,
-            &module_exports,
-            &imports.imported_type_decls,
-            &imports.imported_extern_types,
-            &imports.imported_schemes,
-        );
-        let aliases = module_type_aliases(user_name, &module_type_decls, &module_extern_types);
-        let schemes = crate::typecheck::normalize_env_type_aliases(&schemes, &aliases);
-        all_module_schemes.insert(user_name.clone(), schemes);
+    for (name, _, source) in external_mods {
+        infer_project_module_exports(&mut analysis, name, source);
+    }
+    for (name, source) in ordered_module_sources(&src_module_sources_for_inference)? {
+        infer_project_module_exports(&mut analysis, &name, &source);
     }
 
-    let ordered_module_sources = ordered_module_sources(&src_module_sources_for_inference)?;
-    for (module_name, source) in &ordered_module_sources {
-        let imports = resolve_imports_for_source(
-            source,
-            &module_exports,
-            &ProjectAnalysis {
-                module_exports: module_exports.clone(),
-                module_type_decls: module_type_decls.clone(),
-                module_all_type_decls: module_all_type_decls.clone(),
-                module_private_record_types: module_private_record_types.clone(),
-                module_extern_types: module_extern_types.clone(),
-                all_module_schemes: all_module_schemes.clone(),
-                module_aliases: module_aliases.clone(),
-            },
-        );
-        let schemes = crate::infer_module_exports(
-            module_name,
-            source,
-            imports.imports,
-            &module_exports,
-            &imports.imported_type_decls,
-            &imports.imported_extern_types,
-            &imports.imported_schemes,
-        );
-        let aliases = module_type_aliases(module_name, &module_type_decls, &module_extern_types);
-        let schemes = crate::typecheck::normalize_env_type_aliases(&schemes, &aliases);
-        all_module_schemes.insert(module_name.clone(), schemes);
-    }
+    Ok(analysis)
+}
 
-    Ok(ProjectAnalysis {
+fn infer_project_module_exports(analysis: &mut ProjectAnalysis, name: &str, source: &str) {
+    let imports = resolve_imports_for_source(source, &analysis.module_exports, analysis);
+    let schemes = crate::infer_module_exports(
+        name,
+        source,
+        imports.imports,
+        &analysis.module_exports,
+        &imports.imported_type_decls,
+        &imports.imported_extern_types,
+        &imports.imported_schemes,
+    );
+    let aliases = module_type_aliases(
+        name,
+        &analysis.module_type_decls,
+        &analysis.module_extern_types,
+    );
+    let schemes = crate::typecheck::normalize_env_type_aliases(&schemes, &aliases);
+    analysis
+        .all_module_schemes
+        .insert(name.to_string(), schemes);
+}
+
+fn apply_package_root_alias_to_metadata(
+    analysis: &mut ProjectAnalysis,
+    package_name: Option<&str>,
+) -> Result<(), String> {
+    let ProjectAnalysis {
         module_exports,
         module_type_decls,
         module_all_type_decls,
         module_private_record_types,
         module_extern_types,
-        all_module_schemes,
         module_aliases,
-    })
-}
-
-fn apply_package_root_alias_to_metadata(
-    module_exports: &mut HashMap<String, Vec<String>>,
-    module_type_decls: &mut HashMap<String, Vec<crate::ast::TypeDecl>>,
-    module_all_type_decls: &mut HashMap<String, Vec<crate::ast::TypeDecl>>,
-    module_private_record_types: &mut HashMap<String, Vec<String>>,
-    module_extern_types: &mut HashMap<String, Vec<crate::ast::ExternTypeInfo>>,
-    module_aliases: &mut HashMap<String, String>,
-    package_name: Option<&str>,
-) -> Result<(), String> {
+        ..
+    } = analysis;
     const LIB_MODULE_NAME: &str = "lib";
 
     let Some(package_name) = package_name else {

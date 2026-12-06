@@ -1,7 +1,7 @@
 use std::{collections::HashMap, ops::Range};
 
 /// Which names a `use` declaration brings into unqualified scope.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum UnqualifiedImports {
     /// `(use std/io)` — qualified calls only; nothing unqualified
     None,

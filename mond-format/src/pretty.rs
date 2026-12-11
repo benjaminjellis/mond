@@ -521,22 +521,29 @@ fn fmt_if_let_binding(pattern: &SExpr, value: &SExpr, source: &str) -> Doc {
 // ── f (lambda) ───────────────────────────────────────────────────────────────
 
 fn fmt_fn(rest: &[SExpr], source: &str) -> Doc {
+    fmt_fn_body(rest, source, false)
+}
+
+fn fmt_fn_body(rest: &[SExpr], source: &str, block: bool) -> Doc {
     match rest {
         [args @ SExpr::Curly(..), SExpr::Atom(arrow), body]
             if arrow.kind == TokenKind::ThinArrow =>
         {
-            group(concat_all([
+            align(group(concat_all([
                 text("(f "),
                 fmt(args, source),
                 text(" ->"),
-                nest(2, concat(line(), fmt(body, source))),
+                nest(
+                    2,
+                    concat(if block { hardline() } else { line() }, fmt(body, source)),
+                ),
                 text(")"),
-            ]))
+            ])))
         }
         [args @ SExpr::Curly(..), SExpr::Atom(arrow), bodies @ ..]
             if arrow.kind == TokenKind::ThinArrow && !bodies.is_empty() =>
         {
-            concat_all([
+            align(concat_all([
                 text("(f "),
                 fmt(args, source),
                 text(" ->"),
@@ -551,7 +558,7 @@ fn fmt_fn(rest: &[SExpr], source: &str) -> Doc {
                     ),
                 ),
                 text(")"),
-            ])
+            ]))
         }
         _ => fmt_generic_with_head("f", rest, source),
     }
@@ -748,7 +755,8 @@ fn fmt_inline(items: &[SExpr], source: &str) -> Doc {
 
 // ── Generic fallback ──────────────────────────────────────────────────────────
 
-/// Generic round form: try inline; if it doesn't fit, break with each arg indented.
+/// Keep short leading arguments beside the callee, then indent complex arguments
+/// by two spaces. Callback arguments in multi-argument calls use a block layout.
 fn fmt_generic(items: &[SExpr], source: &str) -> Doc {
     if items.is_empty() {
         return text("()");
@@ -766,23 +774,41 @@ fn fmt_generic(items: &[SExpr], source: &str) -> Doc {
     // Keep single-arg lambda calls tight: `(spawn (f {...} -> ...))`
     // and let wrapping happen inside the lambda body.
     if items.len() == 2 && is_lambda_expr(&items[1]) {
-        return group(concat_all([
+        return align(group(concat_all([
             text("("),
             head,
             text(" "),
             fmt(&items[1], source),
             text(")"),
-        ]));
+        ])));
     }
 
-    let args: Vec<Doc> = items[1..].iter().map(|s| fmt(s, source)).collect();
-    let args_doc = join(line(), args);
-    group(concat_all([
+    let mut leading = true;
+    let mut args = Vec::new();
+    for (index, arg) in items[1..].iter().enumerate() {
+        let arg_doc = if is_lambda_expr(arg) {
+            let SExpr::Round(lambda, _) = arg else {
+                unreachable!()
+            };
+            fmt_fn_body(&lambda[1..], source, true)
+        } else {
+            fmt(arg, source)
+        };
+        // Include the closing delimiter in the last argument's fit decision.
+        let arg_doc = if index + 2 == items.len() {
+            concat(arg_doc, text(")"))
+        } else {
+            arg_doc
+        };
+        let argument = concat(line(), arg_doc);
+        leading &= matches!(arg, SExpr::Atom(_));
+        args.push(if leading { group(argument) } else { argument });
+    }
+    align(group(concat_all([
         text("("),
         head,
-        nest(2, concat(line(), args_doc)),
-        text(")"),
-    ]))
+        nest(2, concat_all(args)),
+    ])))
 }
 
 fn fmt_thin_arrow_chain(items: &[SExpr], source: &str) -> Option<Doc> {

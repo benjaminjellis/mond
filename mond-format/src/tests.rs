@@ -258,7 +258,7 @@ fn match_arm_wrapped_call_aligns_after_arrow() {
     let src =
         "(match x with _ -> (some_really_long_function_name arg_one arg_two arg_three arg_four))";
     let out = format(src, 40);
-    let expected = "(match x with\n  _ -> (some_really_long_function_name\n         arg_one\n         arg_two\n         arg_three\n         arg_four))\n";
+    let expected = "(match x with\n  _ -> (some_really_long_function_name\n         arg_one arg_two arg_three\n         arg_four))\n";
     assert_eq!(out, expected);
 }
 
@@ -651,4 +651,69 @@ fn match_list_tail_and_lambda_sequence_format_idempotently() {
     assert!(formatted.contains("match xs with"));
     assert!(formatted.contains("[2 | rest]"));
     assert!(formatted.starts_with("(f {xs} ->\n  (debug xs)"));
+}
+
+#[test]
+fn router_callbacks_keep_paths_inline_and_bodies_in_blocks() {
+    let expected = r#"(let main {}
+  (|> (jupiter/router)
+      (jupiter/get "/"
+        (f {_request} ->
+          (jupiter/html status/OK "<h1>Hello from Mond!</h1>")))
+      (jupiter/get "/health"
+        (f {_request} ->
+          (jupiter/text status/OK "ok")))
+      (jupiter/post "/echo" echo)
+      (jupiter/post "/json" json_echo)
+      (jupiter/get "/users/:id"
+        (f {request} ->
+          (jupiter/text status/OK
+            (option/unwrap_or "" (jupiter/path_param "id" request)))))
+      jupiter/run))
+"#;
+    let input = expected.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(format(&input, 80), expected);
+    assert_eq!(format(expected, 80), expected);
+}
+
+#[test]
+fn wrapped_call_keeps_leading_atoms_together() {
+    let input = "(render status/OK (build_response request configuration))";
+    let expected = "(render status/OK\n  (build_response request configuration))\n";
+    assert_eq!(format(input, 40), expected);
+    assert_eq!(format(expected, 40), expected);
+}
+
+#[test]
+fn wrapped_call_indents_relative_to_its_opening() {
+    let input = "(let [result (render status/OK (build_response request configuration))] result)";
+    let expected = "(let [result (render status/OK\n               (build_response request configuration))]\n  result)\n";
+    assert_eq!(format(input, 55), expected);
+    assert_eq!(format(expected, 55), expected);
+}
+
+#[test]
+fn leading_arguments_wrap_when_they_do_not_fit() {
+    let input = "(send first_argument second_argument third_argument)";
+    let output = format(input, 30);
+    assert!(output.starts_with("(send first_argument\n"), "{output}");
+    assert!(output.lines().all(|line| line.len() <= 30), "{output}");
+    assert_eq!(format(&output, 30), output);
+}
+
+#[test]
+fn callback_layout_preserves_tokens_at_multiple_widths() {
+    let input = r#"(map_with_options "some text" (f {x} -> (build_result status/OK (transform x))) options)"#;
+    let tokens = |source: &str| {
+        mondc::lexer::Lexer::new(source)
+            .lex()
+            .into_iter()
+            .map(|token| (token.kind, source[token.span].to_string()))
+            .collect::<Vec<_>>()
+    };
+    for width in [30, 40, 80, 100] {
+        let output = format(input, width);
+        assert_eq!(tokens(&output), tokens(input), "width {width}:\n{output}");
+        assert_eq!(format(&output, width), output);
+    }
 }

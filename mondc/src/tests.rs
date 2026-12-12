@@ -2567,6 +2567,63 @@ fn qualified_only_import_used_in_record_pattern_is_not_flagged_unused() {
 }
 
 #[test]
+fn repeated_module_imports_warn_in_quick_diagnostics_and_compilation() {
+    let src = "(use std/process)\n(use std/process)\n(let main {} ())";
+    let quick = quick_diagnostics_report("main.mond", src);
+    let compiled = compile_with_imports_report_api(CompileWithImportsInput {
+        module_name: "main",
+        source: src,
+        source_path: "main.mond",
+        imports: HashMap::new(),
+        module_exports: &HashMap::from([("process".to_string(), vec![])]),
+        module_aliases: HashMap::new(),
+        imported_type_decls: &[],
+        debug_type_decls: &[],
+        imported_extern_types: &[],
+        imported_field_indices: &HashMap::new(),
+        imported_private_records: &HashMap::new(),
+        imported_schemes: &HashMap::new(),
+        compile_target: CompileTarget::Dev,
+    });
+    assert!(compiled.output.is_some());
+
+    for report in [quick, compiled] {
+        let duplicates: Vec<_> = report
+            .diagnostics
+            .iter()
+            .filter(|diag| diag.message == "repeated import `std/process`")
+            .collect();
+        assert_eq!(duplicates.len(), 1);
+        let [repeated, first] = duplicates[0].labels.as_slice() else {
+            panic!("expected labels for both imports");
+        };
+        assert_eq!(
+            duplicates[0].severity,
+            codespan_reporting::diagnostic::Severity::Warning
+        );
+        assert_eq!(repeated.range, 18..35);
+        assert_eq!(first.range, 0..17);
+    }
+}
+
+#[test]
+fn repeated_import_warnings_distinguish_import_forms() {
+    let src = "(use std/unknown [Unknown])\n(use std/unknown)\n(pub use std/unknown)\n\
+               (use std/unknown [*])\n(use std/unknown [Other])\n(use std/unknown [Unknown])";
+    let report = quick_diagnostics_report("main.mond", src);
+    let repeated: Vec<_> = report
+        .diagnostics
+        .iter()
+        .filter(|diag| diag.message == "repeated import `std/unknown`")
+        .collect();
+    assert_eq!(repeated.len(), 1);
+    assert_eq!(
+        repeated[0].labels[0].range.start,
+        src.rfind("(use std/unknown [Unknown])").unwrap()
+    );
+}
+
+#[test]
 fn quick_diagnostics_report_surfaces_basic_unused_import_warning() {
     let src = "(use std/result [Result])\n(let main {} ())";
     let report = quick_diagnostics_report("main.mond", src);

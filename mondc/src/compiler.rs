@@ -256,6 +256,12 @@ fn run_lower_stage(
     {
         return Err(compile_error_report(hir.files, std::mem::take(diagnostics)));
     }
+    push_and_emit_diags(
+        sess,
+        &hir.files,
+        diagnostics,
+        warnings::repeated_import_diagnostics(&hir.decls, hir.file_id),
+    );
     Ok(hir)
 }
 

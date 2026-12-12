@@ -34,9 +34,9 @@ pub use project::{
     resolve_imports_for_source,
 };
 pub use query::{
-    exported_extern_types, exported_names, exported_type_decls, has_nullary_main,
-    infer_module_bindings, infer_module_exports, infer_module_expr_types, pub_reexports,
-    test_declarations, used_modules,
+    TypeInferenceResult, exported_extern_types, exported_names, exported_type_decls,
+    has_nullary_main, infer_module_bindings, infer_module_exports, infer_module_expr_types,
+    infer_module_types, pub_reexports, test_declarations, used_modules,
 };
 
 #[cfg(test)]

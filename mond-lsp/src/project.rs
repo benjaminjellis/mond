@@ -1592,32 +1592,28 @@ impl Project {
         let imports = imports.unwrap_or_else(|| {
             mondc::resolve_imports_for_source(doc.source.as_str(), &visible_exports, &self.analysis)
         });
-        let bindings = if include_bindings {
-            mondc::infer_module_bindings(
+        let inferred = if include_bindings || include_expr_types {
+            mondc::infer_module_types(
                 &doc.name,
                 &doc.source,
-                imports.imports.clone(),
+                &imports.imports,
                 &visible_exports,
                 &imports.imported_type_decls,
                 &imports.imported_extern_types,
                 &imports.imported_schemes,
             )
         } else {
-            HashMap::new()
+            None
         };
-        let expr_types = if include_expr_types {
-            mondc::infer_module_expr_types(
-                &doc.name,
-                &doc.source,
-                imports.imports.clone(),
-                &visible_exports,
-                &imports.imported_type_decls,
-                &imports.imported_extern_types,
-                &imports.imported_schemes,
-            )
-        } else {
-            Vec::new()
-        };
+        let expr_types = inferred
+            .as_ref()
+            .filter(|_| include_expr_types)
+            .map(mondc::TypeInferenceResult::expr_types)
+            .unwrap_or_default();
+        let bindings = inferred
+            .filter(|_| include_bindings)
+            .map(mondc::TypeInferenceResult::into_bindings)
+            .unwrap_or_default();
         DocumentAnalysis {
             bindings,
             expr_types,

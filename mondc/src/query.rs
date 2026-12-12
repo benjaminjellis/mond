@@ -18,16 +18,45 @@ pub(crate) fn parse_module_decls(source: &str) -> Vec<ast::Declaration> {
     parse_decls("scan.mond", source).unwrap_or_default()
 }
 
-struct TypeInferenceResult {
+pub struct TypeInferenceResult {
     decls: Vec<ast::Declaration>,
     env: typecheck::TypeEnv,
     checker: typecheck::TypeChecker,
 }
 
-fn infer_module_types(
+impl TypeInferenceResult {
+    pub fn into_bindings(self) -> typecheck::TypeEnv {
+        let binding_names: HashSet<&str> = self
+            .decls
+            .iter()
+            .filter_map(|d| match d {
+                ast::Declaration::Expression(ast::Expr::LetFunc { name, .. }) => {
+                    Some(name.as_str())
+                }
+                ast::Declaration::ExternLet { name, .. } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+
+        self.env
+            .into_iter()
+            .filter(|(k, _)| binding_names.contains(k.as_str()))
+            .collect()
+    }
+
+    pub fn expr_types(&self) -> Vec<(std::ops::Range<usize>, String)> {
+        self.checker
+            .inferred_expr_types()
+            .iter()
+            .map(|(span, ty)| (span.clone(), typecheck::type_display(ty)))
+            .collect()
+    }
+}
+
+pub fn infer_module_types(
     module_name: &str,
     source: &str,
-    imports: HashMap<String, String>,
+    imports: &HashMap<String, String>,
     module_exports: &HashMap<String, Vec<String>>,
     imported_type_decls: &[ast::TypeDecl],
     imported_extern_types: &[ast::ExternTypeInfo],
@@ -198,7 +227,7 @@ pub fn infer_module_bindings(
     let Some(inferred) = infer_module_types(
         module_name,
         source,
-        imports,
+        &imports,
         module_exports,
         imported_type_decls,
         imported_extern_types,
@@ -207,21 +236,7 @@ pub fn infer_module_bindings(
         return HashMap::new();
     };
 
-    let binding_names: HashSet<&str> = inferred
-        .decls
-        .iter()
-        .filter_map(|d| match d {
-            ast::Declaration::Expression(ast::Expr::LetFunc { name, .. }) => Some(name.as_str()),
-            ast::Declaration::ExternLet { name, .. } => Some(name.as_str()),
-            _ => None,
-        })
-        .collect();
-
-    inferred
-        .env
-        .into_iter()
-        .filter(|(k, _)| binding_names.contains(k.as_str()))
-        .collect()
+    inferred.into_bindings()
 }
 
 pub fn infer_module_expr_types(
@@ -236,7 +251,7 @@ pub fn infer_module_expr_types(
     let Some(inferred) = infer_module_types(
         module_name,
         source,
-        imports,
+        &imports,
         module_exports,
         imported_type_decls,
         imported_extern_types,
@@ -245,12 +260,7 @@ pub fn infer_module_expr_types(
         return Vec::new();
     };
 
-    inferred
-        .checker
-        .inferred_expr_types()
-        .iter()
-        .map(|(span, ty)| (span.clone(), typecheck::type_display(ty)))
-        .collect()
+    inferred.expr_types()
 }
 
 pub fn infer_module_exports(
@@ -265,7 +275,7 @@ pub fn infer_module_exports(
     let Some(inferred) = infer_module_types(
         module_name,
         source,
-        imports,
+        &imports,
         module_exports,
         imported_type_decls,
         imported_extern_types,

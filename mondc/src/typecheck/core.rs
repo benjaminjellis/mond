@@ -194,6 +194,9 @@ pub enum TypeError {
         missing: Vec<String>,
         span: std::ops::Range<usize>,
     },
+    RedundantConstructorRest {
+        span: std::ops::Range<usize>,
+    },
     ConstructorPatternArity {
         constructor: String,
         expected: usize,
@@ -637,6 +640,15 @@ impl TypeError {
                         "missing patterns for: {}",
                         missing.join(", ")
                     )]),
+            ],
+            TypeError::RedundantConstructorRest { span } => vec![
+                Diagnostic::error()
+                    .with_message("redundant constructor rest pattern")
+                    .with_labels(vec![
+                        Label::primary(file_id, span.clone())
+                            .with_message("no fields remain to be ignored"),
+                    ])
+                    .with_notes(vec!["remove `..` from this pattern".into()]),
             ],
             TypeError::ConstructorPatternArity {
                 constructor,

@@ -97,3 +97,18 @@ Record patterns can be partial (you do not need to list every field), and they c
 
 Each match arm takes one result expression. Wrap multiple expressions in
 `(do expr1 expr2 ...)` to evaluate them in order and return the last result.
+
+Constructor patterns can ignore trailing fields with `..`:
+
+```mond
+(match interface with
+  (IpV6 ..) -> "IPv6"
+  (IpV4 first ..) -> (int_to_string first))
+```
+
+`..` must appear last and ignore at least one field. It binds no names.
+Explicit patterns before it match fields from left to right. `_` still matches
+exactly one field, and patterns without `..` must provide every field.
+Redundant markers such as `(None ..)` or `(Some x ..)` are errors when `None`
+has no fields and `Some` has one. Rest markers apply only to positional
+constructor patterns; named-field record patterns already allow omitted fields.

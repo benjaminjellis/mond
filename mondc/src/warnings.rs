@@ -140,7 +140,7 @@ fn bind_pattern_names(pat: &ast::Pattern, out: &mut HashSet<String>) {
         ast::Pattern::Variable(name, _) => {
             out.insert(name.clone());
         }
-        ast::Pattern::Constructor(_, args, _) => {
+        ast::Pattern::Constructor(_, args, _, _) => {
             for arg in args {
                 bind_pattern_names(arg, out);
             }
@@ -168,7 +168,7 @@ fn bind_pattern_name_spans(pat: &ast::Pattern, out: &mut HashMap<String, std::op
         ast::Pattern::Variable(name, span) => {
             out.entry(name.clone()).or_insert_with(|| span.clone());
         }
-        ast::Pattern::Constructor(_, args, _) => {
+        ast::Pattern::Constructor(_, args, _, _) => {
             for arg in args {
                 bind_pattern_name_spans(arg, out);
             }
@@ -196,7 +196,7 @@ fn pattern_span(pat: &ast::Pattern) -> std::ops::Range<usize> {
         ast::Pattern::Any(span)
         | ast::Pattern::Variable(_, span)
         | ast::Pattern::Literal(_, span)
-        | ast::Pattern::Constructor(_, _, span)
+        | ast::Pattern::Constructor(_, _, _, span)
         | ast::Pattern::Or(_, span)
         | ast::Pattern::EmptyList(span)
         | ast::Pattern::Cons(_, _, span) => span.clone(),
@@ -216,7 +216,7 @@ fn pattern_is_wildcard_like(pat: &ast::Pattern) -> bool {
         ast::Pattern::Any(_) | ast::Pattern::Variable(_, _) => true,
         ast::Pattern::Or(pats, _) => pats.iter().all(pattern_is_wildcard_like),
         ast::Pattern::Literal(_, _)
-        | ast::Pattern::Constructor(_, _, _)
+        | ast::Pattern::Constructor(_, _, _, _)
         | ast::Pattern::EmptyList(_)
         | ast::Pattern::Cons(_, _, _)
         | ast::Pattern::Record { .. } => false,
@@ -251,7 +251,7 @@ fn pattern_summary(
                 is_catch_all: false,
             }
         }
-        ast::Pattern::Constructor(name, args, span) => {
+        ast::Pattern::Constructor(name, args, _, span) => {
             let constructor = constructor_name(name);
             // `Ctor _`/`Ctor x` covers all values for that constructor branch, but
             // `Ctor (Nested ...)` and literal payload patterns do not.
@@ -1054,7 +1054,7 @@ fn collect_unqualified_free_vars(
 fn collect_qualified_module_refs(expr: &ast::Expr, out: &mut HashSet<String>) {
     fn collect_pattern_qualified_module_refs(pat: &ast::Pattern, out: &mut HashSet<String>) {
         match pat {
-            ast::Pattern::Constructor(name, args, _) => {
+            ast::Pattern::Constructor(name, args, _, _) => {
                 if let Some((module, _)) = name.split_once('/') {
                     out.insert(module.to_string());
                 }
@@ -1395,7 +1395,7 @@ fn used_unqualified_names(decls: &[ast::Declaration]) -> HashSet<String> {
 
 fn collect_pattern_constructor_names(pat: &ast::Pattern, out: &mut HashSet<String>) {
     match pat {
-        ast::Pattern::Constructor(name, args, _) => {
+        ast::Pattern::Constructor(name, args, _, _) => {
             out.insert(name.clone());
             for arg in args {
                 collect_pattern_constructor_names(arg, out);

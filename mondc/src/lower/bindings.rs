@@ -224,11 +224,13 @@ impl Lowerer {
                 let ok_pat = Pattern::Constructor(
                     "Ok".to_string(),
                     vec![Pattern::Variable(name, name_span)],
+                    None,
                     span.clone(),
                 );
                 let error_pat = Pattern::Constructor(
                     "Error".to_string(),
                     vec![Pattern::Variable(error_name.clone(), span.clone())],
+                    None,
                     span.clone(),
                 );
                 let error_expr = Expr::Call {

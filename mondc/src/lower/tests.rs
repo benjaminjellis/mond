@@ -304,7 +304,7 @@ fn test_valid_if_let_desugars_to_match() {
         assert_eq!(arms.len(), 2);
 
         match &arms[0].patterns[0] {
-            Pattern::Constructor(name, args, _) => {
+            Pattern::Constructor(name, args, _, _) => {
                 assert_eq!(name, "Some");
                 assert!(matches!(
                     args.first(),
@@ -708,7 +708,7 @@ fn test_match_constructor_patterns() {
         .expect("lowering failed");
 
     if let Expr::Match { arms, .. } = expr {
-        if let Pattern::Constructor(name, args, _) = &arms[0].patterns[0] {
+        if let Pattern::Constructor(name, args, _, _) = &arms[0].patterns[0] {
             assert_eq!(name, "Some");
             assert_eq!(args.len(), 1);
         } else {
@@ -1151,10 +1151,10 @@ fn test_nullary_constructor_pattern() {
     assert!(lowerer.diagnostics.is_empty());
     if let Expr::Match { arms, .. } = expr {
         assert!(
-            matches!(&arms[0].patterns[0], Pattern::Constructor(name, args, _) if name == "None" && args.is_empty())
+            matches!(&arms[0].patterns[0], Pattern::Constructor(name, args, _, _) if name == "None" && args.is_empty())
         );
         assert!(
-            matches!(&arms[1].patterns[0], Pattern::Constructor(name, args, _) if name == "Some" && args.len() == 1)
+            matches!(&arms[1].patterns[0], Pattern::Constructor(name, args, _, _) if name == "Some" && args.len() == 1)
         );
     } else {
         panic!("expected Match");
@@ -1577,7 +1577,7 @@ fn test_let_bind_desugars_to_result_match() {
         Expr::Match { arms, .. } => {
             assert_eq!(arms.len(), 2);
             match &arms[0].patterns[0] {
-                Pattern::Constructor(name, args, _) => {
+                Pattern::Constructor(name, args, _, _) => {
                     assert_eq!(name, "Ok");
                     assert!(matches!(
                         args.first(),
@@ -1588,7 +1588,7 @@ fn test_let_bind_desugars_to_result_match() {
             }
 
             match &arms[1].patterns[0] {
-                Pattern::Constructor(name, args, _) => {
+                Pattern::Constructor(name, args, _, _) => {
                     assert_eq!(name, "Error");
                     assert!(matches!(
                         args.first(),
@@ -1927,6 +1927,43 @@ fn nested_function_declarations_are_rejected() {
                 .any(|diagnostic| diagnostic.message
                     == "named function declarations are only allowed at module level"),
             "{source}"
+        );
+    }
+}
+
+#[test]
+fn constructor_rest_lowering_preserves_prefix_and_marker_span() {
+    let src = "(net/IpV6 first ..)";
+    let (mut lowerer, file_id, sexprs) = setup(src);
+    let pat = lowerer.lower_pattern(file_id, &sexprs[0]).unwrap();
+    let Pattern::Constructor(name, args, Some(rest), span) = pat else {
+        panic!("expected rest constructor");
+    };
+    assert_eq!(name, "net/IpV6");
+    assert_eq!(args.len(), 1);
+    assert_eq!(&src[rest], "..");
+    assert_eq!(span, 0..src.len());
+}
+
+#[test]
+fn constructor_rest_rejects_invalid_positions() {
+    for src in [
+        "..",
+        "(Pair .. x)",
+        "(Pair .. ..)",
+        "[x ..]",
+        "[x | ..]",
+        "(Person :name x ..)",
+        "(Person :name ..)",
+    ] {
+        let (mut lowerer, file_id, sexprs) = setup(src);
+        assert!(
+            lowerer.lower_pattern(file_id, &sexprs[0]).is_none(),
+            "accepted {src}"
+        );
+        assert!(
+            !lowerer.diagnostics.is_empty(),
+            "missing diagnostic for {src}"
         );
     }
 }

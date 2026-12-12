@@ -368,7 +368,7 @@ impl TokenCollector {
                 );
                 locals.insert(name.clone(), LocalKind::Local);
             }
-            Pattern::Constructor(_, args, _) | Pattern::Or(args, _) => {
+            Pattern::Constructor(_, args, _, _) | Pattern::Or(args, _) => {
                 for arg in args {
                     self.bind_pattern_locals(source, arg, locals);
                 }

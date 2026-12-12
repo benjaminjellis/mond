@@ -191,8 +191,9 @@ pub enum Pattern {
     Variable(String, Range<usize>),
     /// Matches a constant: `42`, `true`, `"hello"`
     Literal(Literal, Range<usize>),
-    /// Matches a constructor: `(Some x)` or `None`
-    Constructor(String, Vec<Pattern>, Range<usize>),
+    /// Matches a constructor, optionally ignoring trailing fields with `..`.
+    /// The optional span identifies the rest marker.
+    Constructor(String, Vec<Pattern>, Option<Range<usize>>, Range<usize>),
     /// Matches any of several alternatives: `10 | 11 | 12`
     Or(Vec<Pattern>, Range<usize>),
     /// Matches an empty list: `[]`

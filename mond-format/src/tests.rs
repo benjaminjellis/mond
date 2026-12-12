@@ -717,3 +717,13 @@ fn callback_layout_preserves_tokens_at_multiple_widths() {
         assert_eq!(format(&output, width), output);
     }
 }
+
+#[test]
+fn constructor_rest_round_trip_with_comments() {
+    let src = "(let first {p} (match p with (Pair x ..) -> x ;; keep this\n (Other ..) -> 0))";
+    let out = fmt(src);
+    assert!(out.contains("(Pair x ..)"));
+    assert!(out.contains("(Other ..)"));
+    assert!(out.contains(";; keep this"));
+    assert_eq!(fmt(&out), out);
+}

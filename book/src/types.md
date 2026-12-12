@@ -35,7 +35,7 @@ Constructors can also take multiple positional payload values:
 (let octet_sum {ip}
   (match ip with
     (IpV4 a b c d) -> (+ (+ a b) (+ c d))
-    (IpV6 _ _ _ _ _ _ _ _) -> 0))
+    (IpV6 ..) -> 0))
 ```
 
 ## Product / Record Types

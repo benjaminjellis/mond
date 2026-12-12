@@ -1442,7 +1442,7 @@ fn lower_pattern(pat: &ast::Pattern, ctx: &Ctx, renames: &HashMap<String, String
             ast::Literal::String(s) => ir::Pattern::Str(s.clone()),
             ast::Literal::Unit => ir::Pattern::Atom("unit".into()),
         },
-        ast::Pattern::Constructor(name, sub_pats, _) => {
+        ast::Pattern::Constructor(name, sub_pats, rest, _) => {
             let arity = ctx.constructors.get(name.as_str()).copied().unwrap_or(0);
             if arity == 0 {
                 ir::Pattern::Atom(constructor_tag(name))
@@ -1450,6 +1450,9 @@ fn lower_pattern(pat: &ast::Pattern, ctx: &Ctx, renames: &HashMap<String, String
                 let tag = ir::Pattern::Atom(constructor_tag(name));
                 let mut items = vec![tag];
                 items.extend(sub_pats.iter().map(|p| lower_pattern(p, ctx, renames)));
+                if rest.is_some() {
+                    items.extend((sub_pats.len()..arity).map(|_| ir::Pattern::Any));
+                }
                 ir::Pattern::Tuple(items)
             }
         }
@@ -1554,7 +1557,7 @@ fn collect_pattern_vars(pat: &ast::Pattern, out: &mut Vec<String>) {
                 out.push(name.clone());
             }
         }
-        ast::Pattern::Constructor(_, args, _) => {
+        ast::Pattern::Constructor(_, args, _, _) => {
             for arg in args {
                 collect_pattern_vars(arg, out);
             }
@@ -1617,9 +1620,9 @@ fn expand_pattern(pattern: &ast::Pattern) -> Vec<ast::Pattern> {
     use ast::Pattern;
     match pattern {
         Pattern::Or(alternatives, _) => alternatives.iter().flat_map(expand_pattern).collect(),
-        Pattern::Constructor(name, args, span) => expand_pattern_row(args)
+        Pattern::Constructor(name, args, rest, span) => expand_pattern_row(args)
             .into_iter()
-            .map(|args| Pattern::Constructor(name.clone(), args, span.clone()))
+            .map(|args| Pattern::Constructor(name.clone(), args, rest.clone(), span.clone()))
             .collect(),
         Pattern::Cons(head, tail, span) => {
             let tails = expand_pattern(tail);

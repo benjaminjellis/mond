@@ -2137,3 +2137,69 @@ fn invalid_expression_compositions_are_type_errors() {
         assert!(check(&source).is_err(), "{source}");
     }
 }
+
+#[test]
+fn constructor_rest_checks_prefix_and_preserves_generic_result() {
+    let src = "(type ['a 'b] Pair [(Pair ~ 'a 'b)])
+        (let first {p} (match p with (Pair x ..) -> x))
+        (let main {} (first (Pair 42 True)))";
+    assert_eq!(check(src).unwrap(), Type::int());
+    let bad = "(type Pair [(Pair ~ Int String)])
+        (let main {} (match (Pair 1 \"a\") with (Pair True ..) -> 0 _ -> 1))";
+    assert!(check(bad).is_err());
+}
+
+#[test]
+fn constructor_rest_rejects_redundancy_and_excess_fields() {
+    for pattern in ["(None ..)", "(Some x ..)"] {
+        let src = format!(
+            "(type Option [None (Some ~ Int)])
+            (let main {{v}} (match v with {pattern} -> 0 _ -> 1))"
+        );
+        let err = check(&src).unwrap_err();
+        let TypeError::RedundantConstructorRest { span } = &err else {
+            panic!("expected redundant rest error, got {err:?}");
+        };
+        assert_eq!(&src[span.clone()], "..");
+    }
+    let src = "(type Option [(Some ~ Int)])
+        (let main {v} (match v with (Some x y ..) -> x))";
+    assert!(matches!(
+        check(src),
+        Err(TypeError::ConstructorPatternArity {
+            expected: 1,
+            found: 2,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn top_level_generalization_preserves_imported_monomorphic_variables() {
+    let src = "(let first {value} (later value)) (let later {value} (external value))";
+    let mut lowerer = crate::lower::Lowerer::new();
+    let file_id = lowerer.add_file("test.mond".into(), src.into());
+    let sexprs = crate::sexpr::SExprParser::new(crate::lexer::Lexer::new(src).lex(), file_id)
+        .parse()
+        .unwrap();
+    let decls = lowerer.lower_file(file_id, &sexprs);
+    let mut env = primitive_env();
+    env.insert(
+        "external".into(),
+        Scheme {
+            vars: vec![],
+            preds: vec![],
+            ty: Type::fun(Rc::new(Type::Var(100_000)), Rc::new(Type::Var(100_000))),
+        },
+    );
+    TypeChecker::new()
+        .check_program(&mut env, &decls, file_id)
+        .unwrap();
+    for name in ["first", "later"] {
+        assert!(
+            env[name].vars.is_empty(),
+            "{name} generalized an external variable"
+        );
+        assert_eq!(env[name].ty, env["external"].ty);
+    }
+}

@@ -178,12 +178,13 @@ fn is_desugared_letq_match(arms: &[MatchArm]) -> bool {
 
     let ok_pat = &ok_arm.patterns[0];
     let err_pat = &err_arm.patterns[0];
-    if !matches!(ok_pat, Pattern::Constructor(name, args, _) if name == "Ok" && args.len() == 1) {
+    if !matches!(ok_pat, Pattern::Constructor(name, args, _, _) if name == "Ok" && args.len() == 1)
+    {
         return false;
     }
 
     let err_name = match err_pat {
-        Pattern::Constructor(name, args, _) if name == "Error" && args.len() == 1 => {
+        Pattern::Constructor(name, args, _, _) if name == "Error" && args.len() == 1 => {
             match &args[0] {
                 Pattern::Variable(name, _) if name == "__letq_error" => name,
                 _ => return false,
@@ -604,7 +605,7 @@ impl TypeChecker {
             Pattern::Any(_) | Pattern::Variable(_, _) => true,
             Pattern::Or(pats, _) => pats.iter().any(Self::pattern_is_catch_all),
             Pattern::Literal(_, _)
-            | Pattern::Constructor(_, _, _)
+            | Pattern::Constructor(_, _, _, _)
             | Pattern::EmptyList(_)
             | Pattern::Cons(_, _, _)
             | Pattern::Record { .. } => false,
@@ -618,7 +619,7 @@ impl TypeChecker {
 
     fn collect_top_level_constructors<'a>(pat: &'a Pattern, out: &mut HashSet<&'a str>) {
         match pat {
-            Pattern::Constructor(name, _, _) => {
+            Pattern::Constructor(name, _, _, _) => {
                 out.insert(Self::constructor_name(name));
             }
             Pattern::Or(pats, _) => {
@@ -642,7 +643,7 @@ impl TypeChecker {
             Pattern::Any(_)
             | Pattern::Variable(_, _)
             | Pattern::Literal(_, _)
-            | Pattern::Constructor(_, _, _)
+            | Pattern::Constructor(_, _, _, _)
             | Pattern::Cons(_, _, _)
             | Pattern::Record { .. } => false,
         }
@@ -655,7 +656,7 @@ impl TypeChecker {
             Pattern::Any(_)
             | Pattern::Variable(_, _)
             | Pattern::Literal(_, _)
-            | Pattern::Constructor(_, _, _)
+            | Pattern::Constructor(_, _, _, _)
             | Pattern::EmptyList(_)
             | Pattern::Record { .. } => false,
         }
@@ -670,7 +671,7 @@ impl TypeChecker {
             Pattern::Any(_)
             | Pattern::Variable(_, _)
             | Pattern::Literal(_, _)
-            | Pattern::Constructor(_, _, _)
+            | Pattern::Constructor(_, _, _, _)
             | Pattern::EmptyList(_)
             | Pattern::Cons(_, _, _)
             | Pattern::Record { .. } => false,
@@ -1850,18 +1851,27 @@ impl TypeChecker {
                 };
                 Ok((unify(expected, &ty)?, env.clone()))
             }
-            Pattern::Constructor(name, arg_pats, span) => {
+            Pattern::Constructor(name, arg_pats, rest, span) => {
                 let scheme = env
                     .get(name)
                     .ok_or_else(|| TypeError::UnboundVariable(name.clone(), span.clone()))?;
                 let mut con_ty = self.instantiate(scheme);
                 let expected_arity = top_level_fun_arity(&con_ty);
-                if arg_pats.len() != expected_arity {
+                if arg_pats.len() > expected_arity
+                    || (rest.is_none() && arg_pats.len() != expected_arity)
+                {
                     return Err(TypeError::ConstructorPatternArity {
                         constructor: name.clone(),
                         expected: expected_arity,
                         found: arg_pats.len(),
                         span: span.clone(),
+                    });
+                }
+                if let Some(rest_span) = rest
+                    && arg_pats.len() == expected_arity
+                {
+                    return Err(TypeError::RedundantConstructorRest {
+                        span: rest_span.clone(),
                     });
                 }
                 let mut subst = HashMap::new();
@@ -1892,6 +1902,11 @@ impl TypeChecker {
                             }
                             .into(),
                         });
+                    }
+                }
+                for _ in arg_pats.len()..expected_arity {
+                    if let Type::Fun(_, ret_ty) = con_ty.as_ref() {
+                        con_ty = ret_ty.clone();
                     }
                 }
                 let expected_by_pattern = apply_subst(&subst, &con_ty);
@@ -2016,7 +2031,7 @@ impl TypeChecker {
                     self.record_expr_type(span.clone(), apply_subst(subst, &scheme.ty));
                 }
             }
-            Pattern::Constructor(_, args, _) | Pattern::Or(args, _) => {
+            Pattern::Constructor(_, args, _, _) | Pattern::Or(args, _) => {
                 for arg in args {
                     self.record_pattern_binding_types(arg, subst, env);
                 }
@@ -2239,6 +2254,21 @@ impl TypeChecker {
                     inferred_top_level_raw_by_decl.insert(*decl_idx, raw_decl_ty);
                 }
                 Err(error) => return Err(Box::new((error, expr.clone()))),
+            }
+        }
+
+        // Close the recursive group before exposing its schemes to other modules.
+        // Variables shared by forward references could not be generalized earlier.
+        let mut outer_env = env.clone();
+        for index in &top_level_let_decl_indices {
+            if let Declaration::Expression(Expr::LetFunc { name, .. }) = &decls[*index] {
+                outer_env.remove(name);
+            }
+        }
+        for index in &top_level_let_decl_indices {
+            if let Declaration::Expression(Expr::LetFunc { name, .. }) = &decls[*index] {
+                let (ty, preds) = self.instantiate_with_preds(&env[name]);
+                env.insert(name.clone(), generalize(&outer_env, &ty, &preds));
             }
         }
 

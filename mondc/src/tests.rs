@@ -603,32 +603,36 @@ fn qualified_constructor_patterns_lower_and_typecheck() {
         option_src.to_string(),
     )];
     let analysis = crate::build_project_analysis(&std_mods, &[]).expect("analysis");
-    let src = "(use option)\n(let main {x} (match x with option/None -> 0 (option/Some y) -> y))";
-    let resolved = crate::resolve_imports_for_source(src, &analysis.module_exports, &analysis);
-    let report = compile_with_imports_report_api(CompileWithImportsInput {
-        module_name: "main",
-        source: src,
-        source_path: "main.mond",
-        imports: resolved.imports,
-        module_exports: &analysis.module_exports,
-        module_aliases: resolved.module_aliases,
-        imported_type_decls: &resolved.imported_type_decls,
-        debug_type_decls: &resolved.imported_type_decls,
-        imported_extern_types: &resolved.imported_extern_types,
-        imported_field_indices: &resolved.imported_field_indices,
-        imported_private_records: &HashMap::new(),
-        imported_schemes: &resolved.imported_schemes,
-        compile_target: CompileTarget::Dev,
-    });
-    assert!(
-        !report.has_errors(),
-        "qualified constructor patterns should compile: {:?}",
-        report
-            .diagnostics
-            .iter()
-            .map(|d| d.message.clone())
-            .collect::<Vec<_>>()
-    );
+    for src in [
+        "(use option)\n(let main {x} (match x with option/None -> 0 (option/Some y) -> y))",
+        "(use option)\n(let main {x} (match x with option/None -> 0 (option/Some ..) -> 1))",
+    ] {
+        let resolved = crate::resolve_imports_for_source(src, &analysis.module_exports, &analysis);
+        let report = compile_with_imports_report_api(CompileWithImportsInput {
+            module_name: "main",
+            source: src,
+            source_path: "main.mond",
+            imports: resolved.imports,
+            module_exports: &analysis.module_exports,
+            module_aliases: resolved.module_aliases,
+            imported_type_decls: &resolved.imported_type_decls,
+            debug_type_decls: &resolved.imported_type_decls,
+            imported_extern_types: &resolved.imported_extern_types,
+            imported_field_indices: &resolved.imported_field_indices,
+            imported_private_records: &HashMap::new(),
+            imported_schemes: &resolved.imported_schemes,
+            compile_target: CompileTarget::Dev,
+        });
+        assert!(
+            !report.has_errors(),
+            "qualified constructor patterns should compile: {:?}",
+            report
+                .diagnostics
+                .iter()
+                .map(|d| d.message.clone())
+                .collect::<Vec<_>>()
+        );
+    }
 }
 
 #[test]
@@ -2938,5 +2942,97 @@ fn public_api_carries_record_fields_without_constructor_imports() {
             compile(invalid).has_errors(),
             "unexpectedly accepted: {invalid}"
         );
+    }
+}
+
+#[test]
+fn exported_forward_reference_quantifies_shared_type_variables() {
+    let schemes = infer_module_exports(
+        "forward",
+        "(pub let first {value} (later value))\n(let later {value} value)",
+        HashMap::new(),
+        &HashMap::new(),
+        &[],
+        &[],
+        &HashMap::new(),
+    );
+    let first = &schemes["first"];
+    assert_eq!(first.vars.len(), 1);
+    let typecheck::Type::Fun(arg, ret) = first.ty.as_ref() else {
+        panic!("expected function");
+    };
+    assert_eq!(arg, ret);
+    assert_eq!(arg.as_ref(), &typecheck::Type::Var(first.vars[0]));
+}
+
+#[test]
+fn constructor_rest_codegen_matches_explicit_wildcards() {
+    for (pattern, wildcards) in [
+        ("(Pair ..)", "_ _ _"),
+        ("(Pair x ..)", "_ _"),
+        ("(Pair (| 1 2) ..)", "_ _"),
+    ] {
+        let src = format!(
+            "(type Pair [(Pair ~ Int Int Int)])
+            (let main {{v}} (match v with {pattern} -> 1 _ -> 0))"
+        );
+        let explicit = src.replace("..", wildcards);
+        assert_eq!(
+            crate::compile("test", &src).unwrap(),
+            crate::compile("test", &explicit).unwrap()
+        );
+    }
+    let src = "(type Pair [(Pair ~ Int Int)]) (type Wrapped [(Wrapped ~ Pair)])
+        (let main {v} (match v with (Wrapped (Pair x ..)) if (> x 0) -> x _ -> 0))";
+    assert_eq!(
+        crate::compile("test", src).unwrap(),
+        crate::compile("test", &src.replace("..", "_")).unwrap()
+    );
+}
+
+#[test]
+fn constructor_rest_coverage_matches_explicit_wildcards() {
+    for (pattern, count) in [("(Pair ..)", 1), ("(Pair x ..)", 1), ("(Pair 1 ..)", 0)] {
+        let src = format!("(let main {{v}} (match v with {pattern} -> 1 (Pair _ _) -> 2))");
+        let mut lowerer = lower::Lowerer::new();
+        let file_id = lowerer.add_file("test.mond".into(), src.clone());
+        let sexprs = crate::sexpr::SExprParser::new(crate::lexer::Lexer::new(&src).lex(), file_id)
+            .parse()
+            .unwrap();
+        let decls = lowerer.lower_file(file_id, &sexprs);
+        assert_eq!(
+            warnings::redundant_match_diagnostics(&decls, file_id, &[]).len(),
+            count,
+            "{pattern}"
+        );
+    }
+}
+
+#[test]
+fn final_generalization_preserves_multiple_quantified_variables() {
+    let schemes = infer_module_exports(
+        "generic",
+        "(pub let choose {first second} first)",
+        HashMap::new(),
+        &HashMap::new(),
+        &[],
+        &[],
+        &HashMap::new(),
+    );
+    let scheme = &schemes["choose"];
+    assert_eq!(scheme.vars.len(), 2);
+    let typecheck::Type::Fun(first, rest) = scheme.ty.as_ref() else {
+        panic!("expected first argument");
+    };
+    let typecheck::Type::Fun(second, result) = rest.as_ref() else {
+        panic!("expected second argument");
+    };
+    assert_eq!(first, result);
+    assert_ne!(first, second);
+    for arg in [first, second] {
+        let typecheck::Type::Var(id) = arg.as_ref() else {
+            panic!("expected generic argument");
+        };
+        assert!(scheme.vars.contains(id));
     }
 }

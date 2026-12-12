@@ -1939,7 +1939,7 @@ pub(super) fn collect_pattern_occurrences(
     out: &mut Vec<SymbolOccurrence>,
 ) {
     match pat {
-        mondc::ast::Pattern::Constructor(name, args, span) => {
+        mondc::ast::Pattern::Constructor(name, args, _, span) => {
             let symbol = if let Some((module_name, constructor_name)) = name.rsplit_once('/') {
                 Some(Symbol {
                     module: module_name.to_string(),
@@ -2342,7 +2342,7 @@ pub(super) fn bind_pattern_locals(
             });
             locals.insert(name.clone(), symbol);
         }
-        mondc::ast::Pattern::Constructor(_, args, _) | mondc::ast::Pattern::Or(args, _) => {
+        mondc::ast::Pattern::Constructor(_, args, _, _) | mondc::ast::Pattern::Or(args, _) => {
             for arg in args {
                 bind_pattern_locals(arg, locals, out);
             }
@@ -2369,7 +2369,7 @@ pub(super) fn bind_pattern_names(pat: &mondc::ast::Pattern, out: &mut HashSet<St
                 out.insert(name.clone());
             }
         }
-        mondc::ast::Pattern::Constructor(_, args, _) => {
+        mondc::ast::Pattern::Constructor(_, args, _, _) => {
             for arg in args {
                 bind_pattern_names(arg, out);
             }
@@ -2391,5 +2391,38 @@ pub(super) fn bind_pattern_names(pat: &mondc::ast::Pattern, out: &mut HashSet<St
         mondc::ast::Pattern::Any(_)
         | mondc::ast::Pattern::Literal(_, _)
         | mondc::ast::Pattern::EmptyList(_) => {}
+    }
+}
+
+#[cfg(test)]
+mod constructor_rest_tests {
+    use super::*;
+
+    #[test]
+    fn rest_pattern_preserves_constructor_references_and_prefix_bindings() {
+        let src = "(let main {p} (match p with (net/Pair x ..) -> x))";
+        let (_, decls) = parse_module(Path::new("test.mond"), src).unwrap();
+        let mondc::ast::Declaration::Expression(mondc::ast::Expr::LetFunc { value: body, .. }) =
+            &decls[0]
+        else {
+            panic!("expected let");
+        };
+        let mondc::ast::Expr::Match { arms, .. } = body.as_ref() else {
+            panic!("expected match");
+        };
+        let pat = &arms[0].patterns[0];
+        let mut refs = Vec::new();
+        collect_pattern_occurrences(pat, &HashMap::new(), &mut refs);
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].symbol.module, "net");
+        assert_eq!(refs[0].symbol.function, "Pair");
+        assert_eq!(&src[refs[0].range.clone()], "Pair");
+        let mut locals = HashMap::new();
+        let mut occurrences = Vec::new();
+        bind_pattern_locals(pat, &mut locals, &mut occurrences);
+        assert_eq!(locals.len(), 1);
+        assert!(locals.contains_key("x"));
+        assert_eq!(occurrences.len(), 1);
+        assert_eq!(&src[occurrences[0].range.clone()], "x");
     }
 }

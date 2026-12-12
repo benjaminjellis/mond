@@ -208,7 +208,7 @@ impl Lowerer {
 
                     // Capitalised identifier -> nullary constructor (e.g. None, True variant)
                     TokenKind::Ident if text.starts_with(|c: char| c.is_uppercase()) => {
-                        Some(Pattern::Constructor(text.to_string(), vec![], span))
+                        Some(Pattern::Constructor(text.to_string(), vec![], None, span))
                     }
 
                     // Qualified constructor in pattern (e.g. option/None)
@@ -218,6 +218,7 @@ impl Lowerer {
                         Some(Pattern::Constructor(
                             format!("{module}/{constructor}"),
                             vec![],
+                            None,
                             span,
                         ))
                     }
@@ -233,6 +234,16 @@ impl Lowerer {
                         let raw = self.source_at(file_id, token.span.clone());
                         let s = raw[1..raw.len() - 1].to_string();
                         Some(Pattern::Literal(Literal::String(s), span))
+                    }
+
+                    TokenKind::Operator if text == ".." => {
+                        self.error(
+                            Diagnostic::error()
+                                .with_code("E005")
+                                .with_message("`..` is only allowed at the end of a positional constructor pattern")
+                                .with_labels(vec![Label::primary(file_id, span)]),
+                        );
+                        None
                     }
 
                     TokenKind::QualifiedIdent(_) => {
@@ -352,11 +363,29 @@ impl Lowerer {
                     }
 
                     let mut lowered_args = Vec::new();
-                    for arg in rest {
-                        lowered_args.push(self.lower_pattern(file_id, arg)?);
+                    let mut rest_span = None;
+                    for (index, arg) in rest.iter().enumerate() {
+                        if matches!(arg, SExpr::Atom(t) if matches!(t.kind, TokenKind::Operator)
+                            && self.source_at(file_id, t.span.clone()) == "..")
+                        {
+                            if index + 1 != rest.len() {
+                                self.error(Diagnostic::error().with_code("E005")
+                                    .with_message("`..` must appear once, at the end of a constructor pattern")
+                                    .with_labels(vec![Label::primary(file_id, arg.span())]));
+                                return None;
+                            }
+                            rest_span = Some(arg.span());
+                        } else {
+                            lowered_args.push(self.lower_pattern(file_id, arg)?);
+                        }
                     }
 
-                    return Some(Pattern::Constructor(name, lowered_args, span.clone()));
+                    return Some(Pattern::Constructor(
+                        name,
+                        lowered_args,
+                        rest_span,
+                        span.clone(),
+                    ));
                 }
 
                 self.error(
@@ -412,7 +441,7 @@ impl Lowerer {
 fn pattern_binds_name(pattern: &Pattern) -> bool {
     match pattern {
         Pattern::Variable(..) => true,
-        Pattern::Constructor(_, args, _) | Pattern::Or(args, _) => {
+        Pattern::Constructor(_, args, _, _) | Pattern::Or(args, _) => {
             args.iter().any(pattern_binds_name)
         }
         Pattern::Cons(head, tail, _) => pattern_binds_name(head) || pattern_binds_name(tail),

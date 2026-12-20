@@ -49,6 +49,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Commands {
     /// Add a dependency to bahn.toml (fetched on the next build or test)
+    #[command(subcommand)]
     Add(add::Args),
     /// Run the current binary project
     Run,

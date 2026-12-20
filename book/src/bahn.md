@@ -1,5 +1,5 @@
 # Bahn
-`Mond` is the language and `bahn` is the CLI / build tool. `Bahn` seeks to behave just like `Cargo` does for `Rust`. To get started, simply run:
+`Mond` is the language and `bahn` is the CLI / build tool. `Bahn` aims to work just like `Cargo` does for `Rust`. To get started, simply run:
 
 ```shell
 bahn new hello_world
@@ -25,24 +25,34 @@ If you look in `src/main.mond`, you'll see this:
 
 ## Adding dependencies
 
-Add a Git dependency with an explicit tag, branch, or revision:
+Run `bahn add` from the directory containing `bahn.toml`.
+
+To add a Git dependency, pass the repository's SSH address followed by a tag.
+This example adds `http` at tag `0.0.3`.
 
 ```shell
-bahn add http --git https://github.com/benjaminjellis/http.git --tag 0.0.3
-bahn add http --git https://github.com/benjaminjellis/http.git --branch main --replace
+bahn add git git@github.com:benjaminjellis/http.git 0.0.3
 ```
 
-For a local package:
+To add a local package, pass the path to its directory. Relative paths start
+at the project directory.
 
 ```shell
-bahn add jupiter --path ../jupiter
+bahn add path ../jupiter
 ```
 
-The dependency name must match the package's declared name and is used in imports
-(for example, `(use http/request)`). Paths are relative to the project directory.
-Git dependencies require exactly one of `--tag`, `--branch`, or `--rev`.
-Use `--replace` to change an existing dependency; otherwise Bahn leaves it unchanged
-and reports an error.
+Bahn takes the dependency name from the repository name (without `.git`) or
+the local directory name. These commands add the following entries to `bahn.toml`.
+
+```toml
+[dependencies]
+http = { git = "git@github.com:benjaminjellis/http.git", tag = "0.0.3" }
+jupiter = { path = "../jupiter" }
+```
+
+The name must match the package's declared name. Use it in imports such as
+`(use http/request)`. If the name already exists, Bahn leaves the manifest
+unchanged. Edit the existing entry in `bahn.toml` to update it.
 
 `bahn add` edits `bahn.toml`, preserving comments and other settings. It does not
 fetch or validate remote packages. The next `bahn build`, `bahn run`, or `bahn test`

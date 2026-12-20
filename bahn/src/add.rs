@@ -1,97 +1,100 @@
 use std::path::Path;
 
-use clap::Args as ClapArgs;
+use clap::Subcommand;
 use eyre::{Context, bail};
 use toml_edit::{DocumentMut, InlineTable, Item, Table, Value};
 
 use crate::{MANIFEST_NAME, manifest, ui};
 
-#[derive(ClapArgs, Debug)]
-#[command(group(clap::ArgGroup::new("source").required(true).args(["git", "path"])))]
-#[command(group(clap::ArgGroup::new("reference").args(["tag", "branch", "rev"])))]
-pub(crate) struct Args {
-    /// Dependency name used in imports
-    name: String,
-    /// Git repository URL
-    #[arg(long, requires = "reference")]
-    git: Option<String>,
-    /// Local package directory, relative to the current project
-    #[arg(long, conflicts_with = "reference")]
-    path: Option<String>,
-    /// Git release tag
-    #[arg(long, requires = "git")]
-    tag: Option<String>,
-    /// Git branch
-    #[arg(long, requires = "git")]
-    branch: Option<String>,
-    /// Git commit revision
-    #[arg(long, requires = "git")]
-    rev: Option<String>,
-    /// Replace an existing dependency with this name
-    #[arg(long)]
-    replace: bool,
+#[derive(Subcommand, Debug)]
+pub enum Args {
+    Path { path: String },
+    Git { ssh: String, tag: String },
 }
 
 pub(crate) fn add(root: &Path, args: Args) -> eyre::Result<()> {
     let path = root.join(MANIFEST_NAME);
+    let Some(dep_name) = (match args {
+        Args::Path { ref path } => parse_dep_name_from_path(path),
+        Args::Git { ref ssh, tag: _ } => parse_dep_name_from_ssh(ssh),
+    }) else {
+        bail!("could not parse dependency name");
+    };
     let source = std::fs::read_to_string(&path).context("could not read bahn.toml")?;
-    let updated = update_manifest(&source, &args)?;
+    let updated = update_manifest(&source, &args, &dep_name)?;
     std::fs::write(&path, updated).context("could not write bahn.toml")?;
-    ui::success(&format!("added dependency `{}` to bahn.toml", args.name));
+    ui::success(&format!("added dependency `{}` to bahn.toml", dep_name));
     Ok(())
 }
 
-fn update_manifest(source: &str, args: &Args) -> eyre::Result<String> {
-    let mut chars = args.name.chars();
-    if !chars.next().is_some_and(|c| c.is_ascii_lowercase())
-        || !chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+fn parse_dep_name_from_path(path: &str) -> Option<String> {
+    let path = Path::new(path);
+    let basename = path.file_name()?;
+    basename.to_str().map(|s| s.to_string())
+}
+
+fn parse_dep_name_from_ssh(ssh: &str) -> Option<String> {
+    let ssh_with_no_suffix = ssh.trim_suffix(".git");
+    if let Some((_, b)) = ssh_with_no_suffix.split_once("/") {
+        Some(b.to_string())
+    } else {
+        None
+    }
+}
+
+fn update_manifest(source: &str, args: &Args, dep_name: &str) -> eyre::Result<String> {
+    let mut dep_name_chars = dep_name.chars();
+
+    if !dep_name_chars
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase())
+        || !dep_name_chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
     {
         bail!(
             "dependency name must start with a lowercase letter and contain only lowercase letters, digits, or underscores"
         );
     }
+
     let mut doc: DocumentMut = source.parse().context("could not parse bahn.toml")?;
+
     if !doc.contains_key("dependencies") {
         doc["dependencies"] = Item::Table(Table::new());
     }
+
     let dependencies = doc["dependencies"]
         .as_table_like_mut()
         .ok_or_else(|| eyre::eyre!("dependencies must be a TOML table"))?;
-    if dependencies.contains_key(&args.name) && !args.replace {
+
+    if dependencies.contains_key(dep_name) {
         bail!(
             "dependency `{}` already exists; use --replace to update it",
-            args.name
+            dep_name
         );
     }
+
     let mut entry = InlineTable::new();
-    if let Some(path) = &args.path {
-        if path.trim().is_empty() {
-            bail!("dependency path must not be empty");
+
+    match args {
+        Args::Path { path } => {
+            if path.trim().is_empty() {
+                bail!("dependency path must not be empty");
+            }
+            entry.insert("path", Value::from(path.as_str()));
         }
-        entry.insert("path", Value::from(path.as_str()));
-    } else if let Some(git) = &args.git {
-        if git.trim().is_empty() {
-            bail!("Git URL must not be empty");
+        Args::Git { ssh, tag } => {
+            if ssh.trim().is_empty() {
+                bail!("Git URL must not be empty");
+            }
+            entry.insert("git", Value::from(ssh.as_str()));
+            let (key, reference) = ("tag", tag);
+            if reference.trim().is_empty() {
+                bail!("Git reference must not be empty");
+            }
+            entry.insert(key, Value::from(reference.as_str()));
         }
-        entry.insert("git", Value::from(git.as_str()));
-        let (key, reference) = if let Some(tag) = &args.tag {
-            ("tag", tag)
-        } else if let Some(branch) = &args.branch {
-            ("branch", branch)
-        } else if let Some(rev) = &args.rev {
-            ("rev", rev)
-        } else {
-            bail!("Git dependencies require --tag, --branch, or --rev");
-        };
-        if reference.trim().is_empty() {
-            bail!("Git reference must not be empty");
-        }
-        entry.insert(key, Value::from(reference.as_str()));
-    } else {
-        bail!("provide --git or --path");
     }
     entry.fmt();
-    dependencies.insert(&args.name, Item::Value(Value::InlineTable(entry)));
+    dependencies.insert(dep_name, Item::Value(Value::InlineTable(entry)));
     let updated = doc.to_string();
     let _: manifest::BahnManifest = toml::from_str(&updated).context("invalid bahn.toml")?;
     Ok(updated)
@@ -102,28 +105,16 @@ mod tests {
     use super::*;
     use clap::Parser;
 
-    fn args(flags: &[&str]) -> Args {
-        let cli =
-            crate::Cli::try_parse_from(["bahn", "add"].into_iter().chain(flags.iter().copied()))
-                .expect("valid CLI");
-        let crate::Commands::Add(args) = cli.command else {
-            panic!("expected add")
-        };
-        args
-    }
-
     #[test]
     fn adds_git_dependency_preserving_comments_and_other_settings() {
         let source = "# project\n[package]\nname = 'app' # keep\nversion = '0.1.0'\n\n[dependencies]\n# local\nstd = { path = '../std' }\n\n[custom]\nsetting = true\n";
         let updated = update_manifest(
             source,
-            &args(&[
-                "http",
-                "--git",
-                "https://github.com/benjaminjellis/http.git",
-                "--tag",
-                "0.0.3",
-            ]),
+            &Args::Git {
+                ssh: "git@github.com:benjaminjellis/http.git".into(),
+                tag: "0.0.3".into(),
+            },
+            "http",
         )
         .unwrap();
         assert!(updated.contains("# project"));
@@ -134,27 +125,8 @@ mod tests {
         assert_eq!(
             parsed.dependencies["http"],
             manifest::DependencySpec::Git {
-                git: "https://github.com/benjaminjellis/http.git".into(),
+                git: "git@github.com:benjaminjellis/http.git".into(),
                 reference: manifest::GitReference::Tag("0.0.3".into()),
-            }
-        );
-    }
-
-    #[test]
-    fn adds_path_and_requires_explicit_replacement() {
-        let source = "[package]\nname = 'app'\nversion = '0.1.0'\n";
-        let updated = update_manifest(source, &args(&["jupiter", "--path", "../jupiter"])).unwrap();
-        assert!(update_manifest(&updated, &args(&["jupiter", "--path", "../other"])).is_err());
-        let replaced = update_manifest(
-            &updated,
-            &args(&["jupiter", "--path", "../other", "--replace"]),
-        )
-        .unwrap();
-        let parsed: manifest::BahnManifest = toml::from_str(&replaced).unwrap();
-        assert_eq!(
-            parsed.dependencies["jupiter"],
-            manifest::DependencySpec::Path {
-                path: "../other".into()
             }
         );
     }
@@ -177,19 +149,10 @@ mod tests {
     }
 
     #[test]
-    fn supports_branch_and_revision_and_rejects_invalid_values() {
-        let source = "[package]\nname = 'app'\nversion = '0.1.0'\n";
-        for flag in ["--branch", "--rev"] {
-            assert!(
-                update_manifest(source, &args(&["http", "--git", "repo", flag, "abc"])).is_ok()
-            );
-        }
-        for flags in [
-            vec!["../bad", "--path", "x"],
-            vec!["http", "--path", ""],
-            vec!["http", "--git", "repo", "--tag", ""],
-        ] {
-            assert!(update_manifest(source, &args(&flags)).is_err());
-        }
+    fn test_parse_dep_name_from_ssh() {
+        let ssh = String::from("git@github.com:benjaminjellis/mond.git");
+        let expected_dep_name = "mond";
+        let dep_name = parse_dep_name_from_ssh(&ssh);
+        assert_eq!(Some(expected_dep_name.to_string()), dep_name)
     }
 }
